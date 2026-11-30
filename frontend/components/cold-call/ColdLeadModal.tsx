@@ -8,6 +8,7 @@ import { dial } from "@/lib/dialer";
 import { useRouter } from "next/navigation";
 import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail } from "lucide-react";
 import { nomeCurtoEmpresa } from "@/lib/email-contato";
+import { EmailComposer } from "@/components/email/EmailComposer";
 import { addColdLeadNote, getColdLeadNotes, createTask, updateColdLeadNote, createColdCallFollowup, getColdCallFollowups, updateColdCallFollowup, startConversationForPhone } from "@/app/actions";
 import { registerColdLeadStage } from "@/app/(protected)/cold-call/actions";
 import { formatPhoneBR } from "@/lib/br-time";
@@ -71,6 +72,8 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
     const [intermediario, setIntermediario] = useState<string>(((lead.custom_fields as any)?.intermediario_nome) || "");
     const [nomeCurto, setNomeCurto] = useState<string>(((lead.custom_fields as any)?.nome_curto) || "");
     const [savingDecisor, setSavingDecisor] = useState(false);
+    const [composerOpen, setComposerOpen] = useState(false);
+    useEffect(() => { setComposerOpen(false); }, [lead.id]);
     const [openingChat, setOpeningChat] = useState(false);
 
     // Abre a conversa do CRM (cria se nao existir) pro telefone informado.
@@ -446,12 +449,20 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
         }
     };
 
-    async function handleSaveDecisor() {
+    async function handleSaveDecisor(silencioso = false) {
         const email = decisorEmail.trim();
         if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             toast.error("E-mail do decisor inválido");
             return false;
         }
+        const cf: any = lead.custom_fields || {};
+        const mudou =
+            decisorNome.trim() !== (cf.decisor_nome || "") ||
+            decisorTelefone.trim() !== (cf.decisor_telefone || "") ||
+            email !== (cf.decisor_email || "") ||
+            intermediario.trim() !== (cf.intermediario_nome || "") ||
+            nomeCurto.trim() !== (cf.nome_curto || "");
+        if (silencioso && !mudou) return true;
         setSavingDecisor(true);
         try {
             const merged = {
@@ -470,7 +481,7 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
             if (!res.ok) throw new Error("Falha ao salvar");
             const updated = await res.json();
             (onLeadUpdate ?? onActionComplete)(updated as ColdLead);
-            toast.success("Contato salvo!");
+            if (!silencioso) toast.success("Contato salvo!");
             return true;
         } catch (e) {
             toast.error("Erro ao salvar contato");
@@ -480,13 +491,12 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
         }
     }
 
-    // Abre o e-mail ja com os dados do lead (decisor, intermediario, empresa).
+    // Abre o e-mail por cima do lead, ja com template e dados (decisor, intermediario, empresa).
     // Salva antes, pra nada digitado aqui ficar de fora do template.
     async function handleEmailDecisor() {
-        const ok = await handleSaveDecisor();
+        const ok = await handleSaveDecisor(true);
         if (!ok) return;
-        const to = decisorEmail.trim() || localEmail;
-        router.push(`/emails?compose=true&cold_lead=${encodeURIComponent(lead.id)}${to ? `&to=${encodeURIComponent(to)}` : ""}`);
+        setComposerOpen(true);
     }
 
     const handleDelete = async () => {
@@ -594,6 +604,12 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
 
     return (
         <>
+            <EmailComposer
+                isOpen={isOpen && composerOpen}
+                onClose={() => setComposerOpen(false)}
+                coldLeadId={lead.id}
+                defaultTo={decisorEmail.trim() || localEmail}
+            />
             <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
                 <DialogContent className="max-w-5xl h-[90vh] p-0 overflow-hidden flex flex-col bg-white gap-0 border-none rounded-lg shadow-2xl [&>button]:hidden">
 
@@ -621,6 +637,13 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                         </div>
 
                         <div className="flex items-center gap-4">
+                            <button
+                                onClick={handleEmailDecisor}
+                                disabled={savingDecisor}
+                                className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
+                            >
+                                <Mail size={16} /> Mandar e-mail
+                            </button>
                             {hasNext && (
                                 <button
                                     onClick={onNext}
@@ -791,7 +814,7 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    router.push(`/emails?compose=true&cold_lead=${encodeURIComponent(lead.id)}&to=${encodeURIComponent(decisorEmail.trim() || localEmail)}`);
+                                                    handleEmailDecisor();
                                                 }}
                                                 className="h-9 w-9 flex items-center justify-center rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors"
                                                 title="Enviar E-mail"
@@ -879,17 +902,15 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                                         >
                                             {savingDecisor ? "Salvando..." : "Salvar"}
                                         </Button>
-                                        {(decisorEmail.trim() || localEmail) && (
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={handleEmailDecisor}
-                                                disabled={savingDecisor}
-                                                className="flex-1 h-8 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50"
-                                            >
-                                                <Mail className="h-3.5 w-3.5 mr-1" /> Mandar e-mail
-                                            </Button>
-                                        )}
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={handleEmailDecisor}
+                                            disabled={savingDecisor}
+                                            className="flex-1 h-8 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50"
+                                        >
+                                            <Mail className="h-3.5 w-3.5 mr-1" /> Mandar e-mail
+                                        </Button>
                                     </div>
                                 </div>
                             </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X, Send, Paperclip, ChevronDown, ChevronUp, FileText, Loader2, Building2, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { sendEmail, getEmailAccounts, getEmailTemplates, getEmailComposeContext } from '@/app/actions-email';
@@ -26,6 +27,9 @@ interface EmailComposerProps {
 type Anexo = { filename: string; contentType: string; size: number; base64: string };
 
 const MAX_ANEXOS_BYTES = 20 * 1024 * 1024;
+// Ultimo template escolhido a partir de um lead: abre ja aplicado na proxima vez.
+const LS_ULTIMO_TEMPLATE = 'crm-email-ultimo-template';
+const FALA_DE_ANEXO = /\banexo\b|\banexad[oa]\b|\bPDF\b/i;
 // Variavel sem valor vira [[nome]] no texto, pra ninguem mandar "Olá, , tudo bem?".
 const FALTA = /\[\[(\w+)\]\]/g;
 
@@ -43,6 +47,18 @@ function preencher(texto: string, ctx: TemplateContext) {
         const val = ctx[v];
         return val !== undefined && val !== '' ? val : `[[${v}]]`;
     });
+}
+
+function escolherTemplate(lista: any[]) {
+    let ultimo = '';
+    try { ultimo = localStorage.getItem(LS_ULTIMO_TEMPLATE) || ''; } catch { /* sem localStorage */ }
+    return lista.find(t => t.id === ultimo) || lista.find(t => /^e-?mail 01/i.test(t.name || '')) || null;
+}
+
+// "E-mail 01 · A" e "E-mail 01 · B" sao variacoes do mesmo e-mail: viram botoes lado a lado.
+function prefixoVariacao(nome: string) {
+    const i = nome.lastIndexOf(' · ');
+    return i > 0 ? nome.slice(0, i) : '';
 }
 
 function tamanho(b: number) {
@@ -80,6 +96,7 @@ export function EmailComposer({
     const [ctx, setCtx] = useState<TemplateContext>({});
     const [leadInfo, setLeadInfo] = useState<{ empresaCompleta: string; leadId?: string; opportunityId?: string; contactId?: string } | null>(null);
     const [anexos, setAnexos] = useState<Anexo[]>([]);
+    const [semAnexoOk, setSemAnexoOk] = useState(false);
     const fileRef = useRef<HTMLInputElement>(null);
 
     const [form, setForm] = useState({
@@ -95,6 +112,7 @@ export function EmailComposer({
     useEffect(() => {
         if (isOpen) {
             setAnexos([]);
+            setSemAnexoOk(false);
             setLeadInfo(null);
             setCtx(templateContext || {});
             setForm(prev => ({
@@ -121,15 +139,19 @@ export function EmailComposer({
             const defaultAcc = accRes.data.find((a: any) => a.is_default) || accRes.data[0];
             if (defaultAcc) setForm(prev => ({ ...prev, account_id: defaultAcc.id }));
         }
-        if (tplRes.success && tplRes.data) {
-            setTemplates(tplRes.data);
-        }
+        const lista: any[] = tplRes.success && tplRes.data ? tplRes.data : [];
+        setTemplates(lista);
+        let contexto: TemplateContext = templateContext || {};
         if (ctxRes) {
             if (ctxRes.success && ctxRes.data) {
                 const d = ctxRes.data;
-                setCtx({ ...(templateContext || {}), ...d.context });
+                contexto = { ...contexto, ...d.context };
+                setCtx(contexto);
                 setLeadInfo({ empresaCompleta: d.empresaCompleta, leadId: d.leadId, opportunityId: d.opportunityId, contactId: d.contactId });
                 if (d.to) setForm(prev => ({ ...prev, to: prev.to || d.to }));
+                // Veio de um lead: a caixa abre com o e-mail pronto.
+                const tpl = escolherTemplate(lista);
+                if (tpl) aplicar(tpl, contexto, true);
             } else {
                 toast.error(ctxRes.error || 'Não consegui ler os dados do lead.');
             }
@@ -137,19 +159,27 @@ export function EmailComposer({
         setLoading(false);
     };
 
-    const applyTemplate = (template: any) => {
-        const subject = preencher(template.subject || '', ctx);
-        const bodyHtml = preencher(template.body_html || '', ctx);
+    const aplicar = (template: any, c: TemplateContext, automatico = false) => {
+        const subject = preencher(template.subject || '', c);
+        const bodyHtml = preencher(template.body_html || '', c);
         setForm(prev => ({ ...prev, subject, body_html: bodyHtml, template_id: template.id }));
         setShowTemplates(false);
+        setSemAnexoOk(false);
         const faltando = Array.from(new Set(extractVariables(`${template.subject} ${template.body_html}`)
-            .filter(v => ctx[v] === undefined || ctx[v] === '')));
+            .filter(v => c[v] === undefined || c[v] === '')));
         if (faltando.length) {
             toast.warning(`Falta preencher: ${faltando.map(v => VAR_LABEL[v] || v).join(', ')}`, {
                 description: 'Troque o que está entre [[ ]] no texto ou preencha no lead.',
             });
-        } else {
+        } else if (!automatico) {
             toast.success(`Template "${template.name}" aplicado!`);
+        }
+    };
+
+    const applyTemplate = (template: any) => {
+        aplicar(template, ctx);
+        if (leadInfo) {
+            try { localStorage.setItem(LS_ULTIMO_TEMPLATE, template.id); } catch { /* sem localStorage */ }
         }
     };
 
@@ -183,6 +213,12 @@ export function EmailComposer({
         const pendentes = Array.from(new Set([...`${form.subject} ${form.body_html}`.matchAll(FALTA)].map(m => m[1])));
         if (pendentes.length) {
             return toast.error(`Ainda falta preencher: ${pendentes.map(v => VAR_LABEL[v] || v).join(', ')}`);
+        }
+        if (FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0 && !semAnexoOk) {
+            setSemAnexoOk(true);
+            return toast.warning('O texto fala de anexo, mas nenhum arquivo foi anexado.', {
+                description: 'Anexe o PDF ou clique em Enviar de novo pra mandar assim mesmo.',
+            });
         }
 
         setSending(true);
@@ -219,6 +255,14 @@ export function EmailComposer({
 
     if (!isOpen) return null;
 
+    const conta = accounts.find(a => a.id === form.account_id);
+    const atual = templates.find(t => t.id === form.template_id);
+    const prefixo = atual ? prefixoVariacao(atual.name || '') : '';
+    const variacoes = prefixo
+        ? templates.filter(t => prefixoVariacao(t.name || '') === prefixo).sort((a, b) => String(a.name).localeCompare(String(b.name)))
+        : [];
+    const faltaAnexo = FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0;
+
     const chips = [
         ctx.decisor && `Decisor: ${ctx.decisor}`,
         ctx.intermediario && `Intermediário: ${ctx.intermediario}`,
@@ -226,13 +270,19 @@ export function EmailComposer({
     ].filter(Boolean) as string[];
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm">
-            <div role="dialog" aria-modal="true" aria-label="Novo e-mail" className="bg-white rounded-t-xl sm:rounded-xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-4 duration-300">
+        <DialogPrimitive.Root open={isOpen} onOpenChange={o => { if (!o && !sending) onClose(); }}>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-sm" />
+            <DialogPrimitive.Content
+                aria-describedby={undefined}
+                onInteractOutside={e => e.preventDefault()}
+                className="fixed z-[60] inset-x-0 bottom-0 sm:inset-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 bg-white rounded-t-xl sm:rounded-xl shadow-2xl w-full sm:w-[calc(100%-2rem)] max-w-3xl max-h-[92vh] flex flex-col focus:outline-none"
+            >
                 {/* Header */}
-                <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-t-xl">
+                <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-t-xl shrink-0">
                     <div className="flex items-center gap-2">
                         <Send className="w-4 h-4 text-white/80" />
-                        <h2 className="text-sm font-bold text-white">Novo E-mail</h2>
+                        <DialogPrimitive.Title className="text-sm font-bold text-white">Novo E-mail</DialogPrimitive.Title>
                     </div>
                     <button onClick={onClose} aria-label="Fechar" className="p-1 rounded-md text-white/70 hover:text-white hover:bg-white/20 transition-colors">
                         <X className="w-5 h-5" />
@@ -245,6 +295,7 @@ export function EmailComposer({
                     </div>
                 ) : (
                     <>
+                      <div className="flex-1 min-h-0 overflow-y-auto">
                         {/* Lead de origem */}
                         {leadInfo && (
                             <div className="mx-5 mt-3 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-xs text-slate-700">
@@ -333,9 +384,29 @@ export function EmailComposer({
                                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${showTemplates ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                             >
                                 <FileText className="w-3.5 h-3.5" />
-                                Templates
+                                {atual && !variacoes.length ? <span className="max-w-[220px] truncate">{atual.name}</span> : 'Templates'}
                                 <ChevronDown className={`w-3 h-3 transition-transform ${showTemplates ? 'rotate-180' : ''}`} />
                             </button>
+                            {variacoes.length > 0 && (
+                                <div className="flex items-center gap-1 min-w-0 overflow-x-auto" role="group" aria-label="Variações do e-mail">
+                                    <span className="text-xs text-slate-500 shrink-0">{prefixo}:</span>
+                                    {variacoes.map(t => {
+                                        const nomeCurto = String(t.name).slice(prefixo.length + 3) || t.name;
+                                        const ativo = t.id === form.template_id;
+                                        return (
+                                            <button
+                                                key={t.id}
+                                                onClick={() => applyTemplate(t)}
+                                                aria-pressed={ativo}
+                                                title={t.name}
+                                                className={`shrink-0 min-w-[32px] px-2.5 py-1 rounded-md text-xs font-bold transition-colors ${ativo ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                                            >
+                                                {nomeCurto}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
 
                         {/* Templates dropdown */}
@@ -377,6 +448,19 @@ export function EmailComposer({
                             )}
                         </div>
 
+                        {/* Assinatura da conta escolhida */}
+                        {conta?.signature_html && (
+                            <div className="px-5 pb-2">
+                                <p className="text-[11px] font-semibold text-slate-500 mb-1">Assinatura (entra sozinha no final)</p>
+                                <iframe
+                                    title="Assinatura"
+                                    sandbox=""
+                                    srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:6px 8px;zoom:.6;font-family:Arial,sans-serif}img{max-width:100%;height:auto}</style></head><body>${conta.signature_html}</body></html>`}
+                                    className="w-full h-[96px] rounded-md border border-slate-100 bg-white"
+                                />
+                            </div>
+                        )}
+
                         {/* Anexos */}
                         {anexos.length > 0 && (
                             <div className="px-5 pb-2 flex flex-wrap gap-2">
@@ -392,9 +476,10 @@ export function EmailComposer({
                                 ))}
                             </div>
                         )}
+                      </div>
 
                         {/* Footer */}
-                        <div className="flex items-center justify-between px-5 py-3 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+                        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-slate-100 bg-slate-50 rounded-b-xl shrink-0">
                             <div className="flex items-center gap-2">
                                 <input ref={fileRef} type="file" multiple className="hidden" onChange={e => addFiles(e.target.files)} />
                                 <button
@@ -404,6 +489,11 @@ export function EmailComposer({
                                 >
                                     <Paperclip className="w-4 h-4" /> Anexar
                                 </button>
+                                {faltaAnexo && (
+                                    <span className="flex items-center gap-1 text-xs text-amber-700">
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> O texto fala de anexo
+                                    </span>
+                                )}
                             </div>
                             <div className="flex items-center gap-2">
                                 <button onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:bg-slate-200 transition-colors">
@@ -421,7 +511,8 @@ export function EmailComposer({
                         </div>
                     </>
                 )}
-            </div>
-        </div>
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
     );
 }

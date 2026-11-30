@@ -9,6 +9,7 @@ import { Mail, Loader2, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { updateDeal } from "@/app/actions";
 import { nomeCurtoEmpresa } from "@/lib/email-contato";
+import { EmailComposer } from "@/components/email/EmailComposer";
 
 const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -21,6 +22,7 @@ export default function DealEmailContact({ deal }: { deal: any }) {
     const [intermediario, setIntermediario] = useState<string>(cv.intermediario_nome || "");
     const [nomeCurto, setNomeCurto] = useState<string>(cv.nome_curto || "");
     const [saving, setSaving] = useState(false);
+    const [composerOpen, setComposerOpen] = useState(false);
 
     useEffect(() => {
         const v = deal.custom_values || {};
@@ -39,7 +41,7 @@ export default function DealEmailContact({ deal }: { deal: any }) {
         intermediario.trim() !== (base.intermediario_nome || "") ||
         nomeCurto.trim() !== (base.nome_curto || "");
 
-    async function salvar(): Promise<boolean> {
+    async function salvar(silencioso = false): Promise<boolean> {
         const email = decisorEmail.trim();
         if (email && !EMAIL_OK.test(email)) {
             toast.error("E-mail do decisor inválido");
@@ -61,15 +63,15 @@ export default function DealEmailContact({ deal }: { deal: any }) {
             return false;
         }
         setBase(novo);
-        toast.success("Contato salvo!");
+        if (!silencioso) toast.success("Contato salvo!");
         router.refresh();
         return true;
     }
 
+    // Abre o e-mail aqui mesmo, por cima do lead, com template e dados ja preenchidos.
     async function mandarEmail() {
-        if (!(await salvar())) return;
-        const to = decisorEmail.trim() || emailContato;
-        router.push(`/emails?compose=true&deal=${encodeURIComponent(deal.id)}${to ? `&to=${encodeURIComponent(to)}` : ""}`);
+        if (!(await salvar(true))) return;
+        setComposerOpen(true);
     }
 
     const input = "w-full text-xs p-1.5 border border-slate-200 rounded bg-white text-slate-800 placeholder:text-slate-500 focus:outline-none focus:border-blue-400";
@@ -102,6 +104,13 @@ export default function DealEmailContact({ deal }: { deal: any }) {
                     <Mail size={12} /> Mandar e-mail
                 </button>
             </div>
+            <EmailComposer
+                isOpen={composerOpen}
+                onClose={() => setComposerOpen(false)}
+                dealId={deal.id}
+                defaultTo={decisorEmail.trim() || emailContato}
+                onSent={() => router.refresh()}
+            />
         </div>
     );
 }
