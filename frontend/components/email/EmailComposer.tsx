@@ -97,6 +97,8 @@ export function EmailComposer({
     const [leadInfo, setLeadInfo] = useState<{ empresaCompleta: string; leadId?: string; opportunityId?: string; contactId?: string } | null>(null);
     const [anexos, setAnexos] = useState<Anexo[]>([]);
     const [semAnexoOk, setSemAnexoOk] = useState(false);
+    // Mapa de Oportunidades guardado no lead: entra anexado sozinho (o servidor baixa do Storage).
+    const [mapaLead, setMapaLead] = useState<{ path: string; arquivo: string; tamanho: number } | null>(null);
     const fileRef = useRef<HTMLInputElement>(null);
 
     const [form, setForm] = useState({
@@ -113,6 +115,7 @@ export function EmailComposer({
         if (isOpen) {
             setAnexos([]);
             setSemAnexoOk(false);
+            setMapaLead(null);
             setLeadInfo(null);
             setCtx(templateContext || {});
             setForm(prev => ({
@@ -149,6 +152,7 @@ export function EmailComposer({
                 setCtx(contexto);
                 setLeadInfo({ empresaCompleta: d.empresaCompleta, leadId: d.leadId, opportunityId: d.opportunityId, contactId: d.contactId });
                 if (d.to) setForm(prev => ({ ...prev, to: prev.to || d.to }));
+                setMapaLead(d.mapa || null);
                 // Veio de um lead: a caixa abre com o e-mail pronto.
                 const tpl = escolherTemplate(lista);
                 if (tpl) aplicar(tpl, contexto, true);
@@ -214,7 +218,7 @@ export function EmailComposer({
         if (pendentes.length) {
             return toast.error(`Ainda falta preencher: ${pendentes.map(v => VAR_LABEL[v] || v).join(', ')}`);
         }
-        if (FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0 && !semAnexoOk) {
+        if (FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0 && !mapaLead && !semAnexoOk) {
             setSemAnexoOk(true);
             return toast.warning('O texto fala de anexo, mas nenhum arquivo foi anexado.', {
                 description: 'Anexe o PDF ou clique em Enviar de novo pra mandar assim mesmo.',
@@ -238,6 +242,7 @@ export function EmailComposer({
             contact_id: contactId || leadInfo?.contactId,
             opportunity_id: opportunityId || leadInfo?.opportunityId,
             attachments: anexos.map(a => ({ filename: a.filename, contentType: a.contentType, base64: a.base64 })),
+            mapa_path: mapaLead?.path,
         });
 
         setSending(false);
@@ -261,7 +266,7 @@ export function EmailComposer({
     const variacoes = prefixo
         ? templates.filter(t => prefixoVariacao(t.name || '') === prefixo).sort((a, b) => String(a.name).localeCompare(String(b.name)))
         : [];
-    const faltaAnexo = FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0;
+    const faltaAnexo = FALA_DE_ANEXO.test(form.body_html) && anexos.length === 0 && !mapaLead;
 
     const chips = [
         ctx.decisor && `Decisor: ${ctx.decisor}`,
@@ -472,8 +477,19 @@ export function EmailComposer({
                         )}
 
                         {/* Anexos */}
-                        {anexos.length > 0 && (
+                        {(anexos.length > 0 || mapaLead) && (
                             <div className="px-5 pb-2 flex flex-wrap gap-2">
+                                {mapaLead && (
+                                    <span className="inline-flex items-center gap-1.5 max-w-full rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs text-slate-700">
+                                        <Paperclip className="w-3 h-3 shrink-0 text-blue-600" />
+                                        <span className="truncate max-w-[260px]" title={mapaLead.arquivo}>{mapaLead.arquivo}</span>
+                                        <span className="text-blue-700 shrink-0 font-semibold">Mapa do lead</span>
+                                        {mapaLead.tamanho > 0 && <span className="text-slate-500 shrink-0">{tamanho(mapaLead.tamanho)}</span>}
+                                        <button onClick={() => setMapaLead(null)} aria-label="Tirar o Mapa do e-mail" className="text-slate-400 hover:text-red-500">
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </span>
+                                )}
                                 {anexos.map((a, i) => (
                                     <span key={`${a.filename}-${i}`} className="inline-flex items-center gap-1.5 max-w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700">
                                         <Paperclip className="w-3 h-3 shrink-0 text-slate-500" />

@@ -1,0 +1,62 @@
+{
+  "prospect": {
+    "empresa": "VEC Serviços Contábeis",
+    "empresa_curta": "VEC",
+    "logradouro": "Rua Quatro de Março, 503, piso superior",
+    "bairro": "Centro",
+    "cidade": "Taubaté",
+    "uf": "SP",
+    "cep": "12020-270",
+    "site": "https://veccontabil.com.br",
+    "decisor": "Cristiane",
+    "maps_url": "https://www.google.com/maps/search/?api=1&query=-23.0274825,-45.5610942"
+  },
+  "ano": 2027,
+  "diagnostico": {
+    "presenca_digital": "Site identificado; funil não verificável publicamente.",
+    "concorrencia": "Atuação desde 1999; confiança e agilidade como diferenciais.",
+    "potenciais_clientes": "Saúde, transportes e alimentação: segmentos a validar.",
+    "expansao": "Testar novas aquisições e serviços na carteira atual."
+  },
+  "mercado": {
+    "estabelecimentos_ativos": 50207,
+    "fora_mei": 22151,
+    "data_base": "2026-10",
+    "fonte": "https://www.contatocerto.com.br/empresas-em-taubate-sp",
+    "bairros": [
+      {"nome": "Centro", "total": 6112},
+      {"nome": "Jardim das Nações", "total": 2536},
+      {"nome": "Parque Senhor do Bonfim", "total": 1474},
+      {"nome": "Vila São José", "total": 1443}
+    ]
+  },
+  "reputacao": {
+    "nota": 4.9,
+    "avaliacoes": 96,
+    "data_consulta": "2026-11-30",
+    "fonte": "https://www.google.com/maps/search/?api=1&query=-23.0274825,-45.5610942"
+  },
+  "posicionamento": "Tradição e agilidade",
+  "concorrentes": [
+    {"nome": "Dulce Moraes Contabilidade", "nome_curto": "Dulce Moraes", "nota": 5.0, "avaliacoes": 144, "posicionamento": "Atuação ampla; condomínios", "fonte": "https://www.dulcemoraescontabilidade.com.br/empresa.php"},
+    {"nome": "JAC Contabilidade", "nome_curto": "JAC Contabilidade", "nota": 4.6, "avaliacoes": 11, "posicionamento": "Serviços gerenciais; ISO divulgada", "fonte": "https://jacont.com.br/servicos"},
+    {"nome": "NEWCONT", "nome_curto": "NEWCONT", "nota": null, "avaliacoes": null, "posicionamento": "Prestadores de serviços", "fonte": "https://www.newcontvale.com.br/"}
+  ],
+  "direcao_sugerida": "comunicar a experiência do escritório por segmento e facilitar a conversão em conversas comerciais.",
+  "segmentos": [
+    {"nome": "Consultórios médicos", "total": 632, "necessidade": "Rotinas fiscais e contábeis de clínicas e profissionais com CNPJ."},
+    {"nome": "Transportadoras de carga", "total": 736, "necessidade": "Controle de custos, tributos e organização fiscal."},
+    {"nome": "Restaurantes", "total": 676, "necessidade": "Folha, faturamento e obrigações recorrentes."}
+  ],
+  "fonte_segmentos": "https://www.contatocerto.com.br/empresas-em-taubate-sp",
+  "empresas_recentes": [
+    {"nome": "Paula Ceconi Centro de Estética Avançada", "data": "2026-11-12", "porte": "ME"},
+    {"nome": "Musa – Nutrição e Saúde", "data": "2026-11-05", "porte": "ME"},
+    {"nome": "GR Multimarcas", "data": "2026-11-04", "porte": "EPP"},
+    {"nome": "Gestoru Administrativo", "data": "2026-11-12", "porte": "ME"}
+  ],
+  "fonte_empresas_recentes": "https://leadia.reveno.com.br/empresas/abertas/sp/taubate",
+  "honorario_mensal": 1000,
+  "carteira_atual": "Avaliar serviços complementares já prestados pelo escritório, conforme as necessidades e o perfil de seus clientes.",
+  "lacunas": ["Fixture histórica: dados transcritos do PDF da VEC de 30/11/2026, não pesquisados de novo."]
+}

@@ -551,6 +551,8 @@ export async function sendEmail(composerData: {
     in_reply_to?: string;
     thread_id?: string;
     attachments?: { filename: string; contentType?: string; base64: string }[];
+    /** PDF do Mapa de Oportunidades guardado no lead (Storage crm-media, pasta mapas/<lead>/). */
+    mapa_path?: string;
 }) {
     try {
         const tenantId = await getEmailTenantId();
@@ -565,6 +567,17 @@ export async function sendEmail(composerData: {
             contentType: a.contentType || "application/octet-stream",
             content: Buffer.from(a.base64, "base64"),
         }));
+        if (composerData.mapa_path) {
+            const m = /^mapas\/([0-9a-f-]{36})\/\d+-([\w.-]+\.pdf)$/i.exec(composerData.mapa_path);
+            if (!m) return { success: false, error: "Mapa do lead inválido." };
+            const { data: dono } = await supabase.from("cold_leads").select("id")
+                .eq("id", m[1]).eq("tenant_id", tenantId).maybeSingle();
+            if (!dono) return { success: false, error: "Mapa de outro lead." };
+            const { data: arq, error: errArq } = await supabase.storage.from("crm-media").download(composerData.mapa_path);
+            if (errArq || !arq) return { success: false, error: "Não consegui baixar o Mapa do lead." };
+            anexosBuf.push({ filename: m[2], contentType: "application/pdf", content: Buffer.from(await arq.arrayBuffer()) });
+        }
+        if (anexosBuf.length > 10) return { success: false, error: "No máximo 10 anexos por e-mail." };
         const totalAnexos = anexosBuf.reduce((n, a) => n + a.content.length, 0);
         if (totalAnexos > 20 * 1024 * 1024) return { success: false, error: "Anexos passam de 20 MB." };
 
@@ -724,6 +737,8 @@ export async function getEmailComposeContext(ref: { coldLeadId?: string; dealId?
         let empresaCompleta = "", nomeCurto = "", decisor = "", decisorEmail = "", intermediario = "";
         let emailEmpresa = "", nomeContato = "", conversa: string | null = null;
         let leadId: string | undefined, opportunityId: string | undefined, contactId: string | undefined;
+        let mapa: { path: string; arquivo: string; tamanho: number } | null = null;
+        const lerMapa = (cf: any) => (cf?.mapa?.path ? { path: String(cf.mapa.path), arquivo: String(cf.mapa.arquivo || "Mapa.pdf"), tamanho: Number(cf.mapa.tamanho) || 0 } : null);
 
         if (ref.coldLeadId) {
             const tenantId = await getTenantId({ area: "cold_call" });
@@ -744,6 +759,7 @@ export async function getEmailComposeContext(ref: { coldLeadId?: string; dealId?
             emailEmpresa = lead.email || "";
             conversa = lead.ultima_interacao || null;
             leadId = lead.id;
+            mapa = lerMapa(cf);
         } else if (ref.dealId) {
             const tenantId = await getTenantId({ area: "leads" });
             await getEmailTenantId();
@@ -765,10 +781,11 @@ export async function getEmailComposeContext(ref: { coldLeadId?: string; dealId?
             nomeContato = ct?.name || "";
             // A conversa com o intermediario costuma ter sido no Cold Call de origem.
             const { data: origem } = await supabase
-                .from("cold_leads").select("ultima_interacao")
+                .from("cold_leads").select("ultima_interacao, custom_fields")
                 .eq("tenant_id", tenantId).eq("converted_deal_id", deal.id)
                 .order("ultima_interacao", { ascending: false }).limit(1).maybeSingle();
             conversa = origem?.ultima_interacao || deal.last_touch_at || null;
+            mapa = lerMapa(origem?.custom_fields);
             opportunityId = deal.id;
             contactId = deal.contact_id || undefined;
         } else {
@@ -801,6 +818,7 @@ export async function getEmailComposeContext(ref: { coldLeadId?: string; dealId?
                 leadId,
                 opportunityId,
                 contactId,
+                mapa,
             },
         };
     } catch (error: any) {
