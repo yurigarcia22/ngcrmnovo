@@ -56,7 +56,7 @@ export async function getAcquisitionChannels() {
 
 export async function createAcquisitionChannel(formData: FormData) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = svc();
 
         const name = String(formData.get("name") || "").trim();
@@ -88,7 +88,7 @@ export async function createAcquisitionChannel(formData: FormData) {
 
 export async function updateAcquisitionChannel(id: string, patch: { name?: string; color?: string }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = svc();
 
         const update: any = {};
@@ -116,7 +116,7 @@ export async function updateAcquisitionChannel(id: string, patch: { name?: strin
 
 export async function deleteAcquisitionChannel(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = svc();
 
         // FK em deals tem ON DELETE SET NULL: os negocios apenas ficam sem canal.

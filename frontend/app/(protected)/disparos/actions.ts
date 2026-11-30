@@ -12,7 +12,7 @@ function svc() {
 }
 
 async function assertDisparos(): Promise<string> {
-    const tenantId = await getTenantId();
+    const tenantId = await getTenantId({ area: "disparos" });
     if (!(await isModuleEnabled(tenantId, "disparos"))) throw new Error("Módulo Disparos desativado.");
     return tenantId;
 }

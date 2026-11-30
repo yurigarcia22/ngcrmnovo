@@ -17,7 +17,7 @@ import { isModuleEnabled } from "@/lib/modules";
  * chamadas diretas a server actions de email com modulo off.
  */
 async function getEmailTenantId(): Promise<string> {
-    const tenantId = await getTenantId();
+    const tenantId = await getTenantId({ area: "emails" });
     const enabled = await isModuleEnabled(tenantId, "emails");
     if (!enabled) {
         throw new Error('Modulo "E-mails" nao esta ativo para esta empresa.');

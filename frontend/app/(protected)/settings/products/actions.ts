@@ -47,7 +47,7 @@ export async function getProducts(search?: string) {
 
 export async function createProduct(formData: FormData) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const { name, price, custom_price, description } = readProductForm(formData);
@@ -71,7 +71,7 @@ export async function createProduct(formData: FormData) {
 
 export async function updateProduct(id: string, formData: FormData) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const { name, price, custom_price, description } = readProductForm(formData);
@@ -93,7 +93,7 @@ export async function updateProduct(id: string, formData: FormData) {
 
 export async function deleteProduct(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const { error } = await supabase

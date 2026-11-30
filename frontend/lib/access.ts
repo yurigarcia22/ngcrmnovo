@@ -10,13 +10,15 @@
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
-import { restrictedPipelinesOf, RESTRICTED_MESSAGE } from "@/lib/access-core";
+import { restrictedPipelinesOf, allowedAreasOf, RESTRICTED_MESSAGE, AREA_MESSAGE, type AreaKey } from "@/lib/access-core";
 
 export type AccessScope = {
     userId: string;
     tenantId: string;
     /** Funis liberados; null = usuario sem restricao. */
     pipelines: number[] | null;
+    /** Areas liberadas; null = todas as da empresa. */
+    areas: AreaKey[] | null;
 };
 
 function admin() {
@@ -63,7 +65,18 @@ export async function getAccessScope(): Promise<AccessScope> {
         console.error("Erro ao buscar tenant_id:", error);
         throw new Error("Falha ao identificar a empresa do usuário.");
     }
-    return { userId: user.id, tenantId: profile.tenant_id, pipelines: restrictedPipelinesOf(user) };
+    return { userId: user.id, tenantId: profile.tenant_id, pipelines: restrictedPipelinesOf(user), areas: allowedAreasOf(user) };
+}
+
+/** Lanca erro se a pessoa nao tiver acesso a area. */
+export function assertAreaInScope(scope: AccessScope, area: AreaKey) {
+    if (scope.areas && !scope.areas.includes(area)) throw new Error(AREA_MESSAGE);
+}
+
+/** Mesma conferencia direto pelo usuario do login (pra quem nao usa getAccessScope). */
+export function denyAreaForUser(user: { app_metadata?: Record<string, unknown> | null } | null | undefined, area: AreaKey) {
+    const areas = allowedAreasOf(user);
+    if (areas && !areas.includes(area)) throw new Error(AREA_MESSAGE);
 }
 
 /** Lanca erro se o usuario for restrito (pra actions que ele nunca pode usar). */

@@ -11,7 +11,7 @@ function svc() {
 
 export async function listApiKeys() {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const { data, error } = await svc()
             .from("api_keys")
             .select("id, name, key_prefix, last_used_at, revoked_at, created_at")
@@ -27,7 +27,7 @@ export async function listApiKeys() {
 // Cria a chave e retorna a chave CRUA UMA UNICA VEZ (depois so o hash fica salvo).
 export async function createApiKey(name: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         if (!name?.trim()) throw new Error("Dê um nome para a chave (ex: n8n, integração SimplesVet).");
         const { raw, prefix, hash } = generateApiKey();
         const { error } = await svc().from("api_keys").insert({
@@ -46,7 +46,7 @@ export async function createApiKey(name: string) {
 
 export async function revokeApiKey(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const { error } = await svc()
             .from("api_keys")
             .update({ revoked_at: new Date().toISOString() })

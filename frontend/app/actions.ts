@@ -8,17 +8,21 @@ import { scheduleTaskNotifications } from "@/lib/notifications";
 import { normalizeToCanonical, getPossibleVariants, isPlausibleBRPhone } from "@/lib/phone";
 import { todayBR, addDaysYMD, dayRangeBR } from "@/lib/br-time";
 import { getAccessScope, denyRestrictedUser, assertDealsInScope, assertStageInScope, assertContactInScope, assertPipelineInScope, dealIdOf } from "@/lib/access";
-import { restrictedPipelinesOf, RESTRICTED_MESSAGE } from "@/lib/access-core";
+import { restrictedPipelinesOf, allowedAreasOf, RESTRICTED_MESSAGE, AREA_MESSAGE, type AreaKey } from "@/lib/access-core";
 import * as XLSX from 'xlsx';
 import OpenAI from 'openai';
 
 // --- HELPER: Get Tenant ID ---
-export async function getTenantId(opts?: { allowRestricted?: boolean }) {
+export async function getTenantId(opts?: { allowRestricted?: boolean; area?: AreaKey }) {
     const scope = await getAccessScope();
     // Usuario restrito a funis (parceiro) so passa nas actions da tela de Leads e do
     // card, que pedem allowRestricted e conferem o funil (ver lib/access.ts).
     if (scope.pipelines && !opts?.allowRestricted) {
         throw new Error(RESTRICTED_MESSAGE);
+    }
+    // Actions de uma area (cold call, disparos, conversas...) conferem se a pessoa tem a area.
+    if (opts?.area && scope.areas && !scope.areas.includes(opts.area)) {
+        throw new Error(AREA_MESSAGE);
     }
     return scope.tenantId;
 }
@@ -87,7 +91,7 @@ export async function getCurrentProfile(): Promise<{ userId: string; tenantId: s
 export async function updateTag(tagId: string, name: string, color: string) {
     let tenantId: string;
     try {
-        tenantId = await getTenantId();
+        tenantId = await getTenantId({ area: "configuracoes" });
     } catch (e: any) {
         return { success: false, error: e.message };
     }
@@ -174,6 +178,8 @@ export async function getConversationNumberInfo(dealId: string) {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return { success: false, error: "Nao autenticado." };
         if (restrictedPipelinesOf(user)) return { success: false, error: RESTRICTED_MESSAGE };
+        const userAreas = allowedAreasOf(user);
+        if (userAreas && !userAreas.includes("chat")) return { success: false, error: AREA_MESSAGE };
 
         const adminClient = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -1290,7 +1296,7 @@ export async function updateNote(noteId: number, content: string) {
 
 export async function updateColdLeadNote(noteId: string, content: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
 
         // cold_lead_notes nao tem tenant_id: valida pelo join nota -> lead -> tenant
@@ -1408,7 +1414,7 @@ export async function createTaskFull(input: TaskInput) {
  */
 export async function getMyTasks(userIdOverride?: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "meu_dia" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1505,7 +1511,7 @@ export async function getMyTasks(userIdOverride?: string) {
 // Lista plana das tarefas do usuario num intervalo de datas (para a visao calendario).
 export async function getMyTasksRange(startISO: string, endISO: string, userIdOverride?: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "meu_dia" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1676,7 +1682,7 @@ export async function deleteTask(taskId: string) {
 
 export async function createQuickReply(formData: FormData) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1740,7 +1746,7 @@ async function uploadQuickReplyMedia(supabase: any, tenantId: string, file: File
 export async function deleteQuickReply(id: string) {
     let tenantId: string;
     try {
-        tenantId = await getTenantId();
+        tenantId = await getTenantId({ area: "configuracoes" });
     } catch (e: any) {
         return { success: false, error: e.message };
     }
@@ -1765,7 +1771,7 @@ export async function deleteQuickReply(id: string) {
 export async function renameQuickReplyCategory(oldName: string, newName: string) {
     let tenantId: string;
     try {
-        tenantId = await getTenantId();
+        tenantId = await getTenantId({ area: "configuracoes" });
     } catch (e: any) {
         return { success: false, error: e.message };
     }
@@ -1799,7 +1805,7 @@ export async function updateQuickReply(id: string, formData: FormData) {
     const file = formData.get('file') as File | null;
     const removeMedia = formData.get('removeMedia') === 'true';
 
-    const tenantId = await getTenantId();
+    const tenantId = await getTenantId({ area: "configuracoes" });
     const patch: any = { shortcut, category, content: content ?? "" };
     const media = await uploadQuickReplyMedia(supabase, tenantId, file);
     if (media) {
@@ -2107,7 +2113,7 @@ export async function recoverDeal(dealId: string) {
 
 export async function createTag(name: string, color: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2137,7 +2143,7 @@ export async function createTag(name: string, color: string) {
 export async function deleteTag(tagId: string) {
     let tenantId: string;
     try {
-        tenantId = await getTenantId();
+        tenantId = await getTenantId({ area: "configuracoes" });
     } catch (e: any) {
         return { success: false, error: e.message };
     }
@@ -2403,7 +2409,7 @@ export async function getConversations(search?: string, ownerId?: string, showRe
     );
 
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "chat" });
         const nowIso = new Date().toISOString();
 
         let query = supabase
@@ -2607,7 +2613,7 @@ export async function startConversationForPhone(phone: string, name?: string) {
 // da mensagem, entao o historico aparece na ordem cronologica correta.
 export async function importWhatsappHistory(dealId: string, phone: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "chat" });
         const admin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -3364,7 +3370,7 @@ export async function checkOngoingDeals(phone: string, excludeDealId?: string) {
 
 export async function addColdLeadNote(coldLeadId: string, content: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3416,7 +3422,7 @@ export async function addColdLeadNote(coldLeadId: string, content: string) {
 
 export async function getColdLeadNotes(coldLeadId: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3805,7 +3811,7 @@ async function checkResponsavelTenant(adminClient: any, responsavelId: string | 
 
 export async function createColdCallFollowup(data: Omit<any, 'id' | 'created_at' | 'updated_at' | 'tenant_id'>) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3840,7 +3846,7 @@ export async function createColdCallFollowup(data: Omit<any, 'id' | 'created_at'
 
 export async function getColdCallFollowups(filters?: { status?: string, periodo?: string, date?: string, leadId?: string, dateFrom?: string, dateTo?: string }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3876,7 +3882,7 @@ export async function getColdCallFollowups(filters?: { status?: string, periodo?
 
 export async function updateColdCallFollowup(id: string, updates: any) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

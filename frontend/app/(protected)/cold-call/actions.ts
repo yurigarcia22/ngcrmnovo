@@ -16,7 +16,7 @@ function sanitizeSearch(raw?: string): string {
  */
 export async function getColdCallPipelinesWithStages() {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -57,7 +57,7 @@ export async function getColdLeadStageCounts(params: {
     responsavelId?: string;
 }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -129,7 +129,7 @@ export async function registerColdLeadStage(leadId: string, stageId: number | st
 
 async function applyColdLeadStage(leadId: string, stageId: number | string, mode: "drag" | "action") {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "cold_call" });
         const admin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!,

@@ -27,7 +27,7 @@ export async function getFields() {
 
 export async function saveField(field: any) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -57,7 +57,7 @@ export async function saveField(field: any) {
 
 export async function deleteField(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

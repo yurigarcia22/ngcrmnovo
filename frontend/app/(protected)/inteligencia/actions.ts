@@ -3,7 +3,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
-import { restrictedPipelinesOf } from "@/lib/access-core";
+import { restrictedPipelinesOf, areaAllowed } from "@/lib/access-core";
 
 // Modulo IA Inteligencia — dados da pagina /inteligencia.
 // A IA e SOMENTE observadora: nada aqui envia mensagem nem move card.
@@ -18,6 +18,7 @@ async function getAuth() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Não autenticado");
     if (restrictedPipelinesOf(user)) throw new Error("Acesso restrito.");
+    if (!areaAllowed(user, "inteligencia")) throw new Error("Seu usuário não tem acesso à Inteligência.");
 
     const admin = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,

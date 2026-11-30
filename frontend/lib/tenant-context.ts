@@ -9,7 +9,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { getTenantModules, MODULE_KEYS, type TenantModulesMap } from "@/lib/modules";
-import { restrictedPipelinesOf } from "@/lib/access-core";
+import { restrictedPipelinesOf, allowedAreasOf, type AreaKey } from "@/lib/access-core";
 
 export interface TenantContext {
     tenantId: string;
@@ -17,7 +17,16 @@ export interface TenantContext {
     modules: TenantModulesMap;
     /** Funis liberados do usuario restrito (parceiro); null = acesso normal. */
     restrictedPipelines: number[] | null;
+    /** Areas liberadas da pessoa; null = todas as da empresa. */
+    areas: AreaKey[] | null;
 }
+
+// Modulo da empresa -> area da pessoa (a conexao de WhatsApp fica em Configuracoes).
+const MODULE_AREA: Record<string, AreaKey> = {
+    dashboard: "dashboard", leads: "leads", chat: "chat", cold_call: "cold_call", webinar: "webinar",
+    emails: "emails", whatsapp_connect: "configuracoes", veterinaria: "veterinaria", disparos: "disparos",
+    prospeccao: "prospeccao",
+};
 
 /**
  * Le o tenant_id e os modulos ativos do usuario logado.
@@ -70,15 +79,19 @@ export async function getTenantContext(): Promise<TenantContext | null> {
     if (!profile?.tenant_id) return null;
 
     const restrictedPipelines = restrictedPipelinesOf(user);
-    // Usuario restrito so tem a aba Leads (o resto some do menu e o guardModule barra).
-    const modules = restrictedPipelines
-        ? (Object.fromEntries(MODULE_KEYS.map((k) => [k, k === "leads"])) as TenantModulesMap)
-        : await getTenantModules(profile.tenant_id);
+    const areas = allowedAreasOf(user);
+    // Modulo aparece se a empresa tem E a pessoa tem a area (o resto some do menu e o
+    // guardModule barra a pagina). Restrito a funil = so Leads.
+    const tenantModules = await getTenantModules(profile.tenant_id);
+    const modules = Object.fromEntries(
+        MODULE_KEYS.map((k) => [k, tenantModules[k] === true && (!areas || areas.includes(MODULE_AREA[k] ?? (k as AreaKey)))]),
+    ) as TenantModulesMap;
 
     return {
         tenantId: profile.tenant_id,
         userId: user.id,
         modules,
         restrictedPipelines,
+        areas,
     };
 }

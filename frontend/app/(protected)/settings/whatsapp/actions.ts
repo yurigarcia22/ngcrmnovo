@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { restrictedPipelinesOf } from "@/lib/access-core";
+import { getAccessScope, assertAreaInScope } from "@/lib/access";
 
 // Helper para pegar o Tenant ID
 async function getTenantId() {
@@ -44,6 +45,13 @@ async function getTenantId() {
 
     if (!profile?.tenant_id) throw new Error("Tenant não encontrado.");
     return profile.tenant_id;
+}
+
+// Mudancas no WhatsApp sao da area Configuracoes.
+async function getTenantIdConfig() {
+    const scope = await getAccessScope();
+    assertAreaInScope(scope, "configuracoes");
+    return getTenantId();
 }
 
 export async function getInstances() {
@@ -105,7 +113,7 @@ export async function setInstancePipeline(
     pipelineId: number | null
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantIdConfig();
         const supabaseAdmin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -132,7 +140,7 @@ export async function setupInstance(
 ) {
     try {
         console.log("--- INICIANDO CONFIGURAÇÃO DA INSTÂNCIA ---");
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantIdConfig();
         const evolutionUrl = process.env.EVOLUTION_API_URL;
         const evolutionToken = process.env.EVOLUTION_API_TOKEN;
 
@@ -326,7 +334,7 @@ export async function connectInstance(
     error?: string;
 }> {
     try {
-        const tenantId = await getTenantId(); // valida sessao
+        const tenantId = await getTenantIdConfig(); // valida sessao
         const evolutionUrl = process.env.EVOLUTION_API_URL;
         const evolutionToken = process.env.EVOLUTION_API_TOKEN;
         if (!evolutionUrl || !evolutionToken) {
@@ -450,7 +458,7 @@ export async function connectInstance(
 export async function deleteInstance(instanceName: string) {
     try {
         console.log(`--- DELETANDO INSTÂNCIA: ${instanceName} ---`);
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantIdConfig();
         const evolutionUrl = process.env.EVOLUTION_API_URL;
         const evolutionToken = process.env.EVOLUTION_API_TOKEN;
 
@@ -497,7 +505,7 @@ export async function setInstancePurpose(
     purpose: "crm" | "webinar" | "both"
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantIdConfig();
         const supabaseAdmin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

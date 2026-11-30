@@ -1,6 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { restrictedPipelinesOf, isPathAllowedForRestricted, RESTRICTED_HOME } from '@/lib/access-core'
+import { restrictedPipelinesOf, allowedAreasOf, isPathAllowedForRestricted, isPathAllowedForAreas, homeForAreas, RESTRICTED_HOME } from '@/lib/access-core'
 
 export async function updateSession(request: NextRequest) {
     let supabaseResponse = NextResponse.next({
@@ -37,21 +37,28 @@ export async function updateSession(request: NextRequest) {
     // Atualiza a sessão
     const { data: { user } } = await supabase.auth.getUser()
 
-    // Usuario restrito a funis (parceiro): so abre /leads e a pagina do card.
-    // API fica toda fechada pra ele; qualquer outra pagina volta pra /leads.
-    if (user && restrictedPipelinesOf(user)) {
-        const path = request.nextUrl.pathname
-        if (!isPathAllowedForRestricted(path)) {
-            if (path.startsWith('/api/')) {
-                return NextResponse.json({ error: 'Acesso restrito.' }, { status: 403 })
+    // Permissoes da pessoa (Configuracoes > Equipe > Permissoes):
+    //  - funil escolhido: so /leads e a pagina do card; API toda fechada;
+    //  - areas escolhidas: so as paginas/APIs dessas areas.
+    // Qualquer outra pagina volta pra pagina inicial dela (API devolve 403).
+    if (user) {
+        const pipes = restrictedPipelinesOf(user)
+        const areas = allowedAreasOf(user)
+        if (pipes || areas) {
+            const path = request.nextUrl.pathname
+            const ok = pipes ? isPathAllowedForRestricted(path) : isPathAllowedForAreas(areas!, path)
+            if (!ok) {
+                if (path.startsWith('/api/')) {
+                    return NextResponse.json({ error: 'Acesso restrito.' }, { status: 403 })
+                }
+                const url = request.nextUrl.clone()
+                url.pathname = pipes ? RESTRICTED_HOME : homeForAreas(areas!)
+                url.search = ''
+                const redirect = NextResponse.redirect(url)
+                // Mantem os cookies de sessao renovados neste request.
+                supabaseResponse.cookies.getAll().forEach((c) => redirect.cookies.set(c))
+                return redirect
             }
-            const url = request.nextUrl.clone()
-            url.pathname = RESTRICTED_HOME
-            url.search = ''
-            const redirect = NextResponse.redirect(url)
-            // Mantem os cookies de sessao renovados neste request.
-            supabaseResponse.cookies.getAll().forEach((c) => redirect.cookies.set(c))
-            return redirect
         }
     }
 

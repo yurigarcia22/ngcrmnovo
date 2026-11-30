@@ -24,7 +24,7 @@ export async function getLossReasons() {
 
 export async function createLossReason(formData: FormData) {
     try {
-        const tenantId = await fetchTenantId();
+        const tenantId = await fetchTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const name = formData.get("name") as string;
@@ -56,7 +56,7 @@ export async function createLossReason(formData: FormData) {
 
 export async function updateLossReason(id: string, name: string) {
     try {
-        const tenantId = await fetchTenantId();
+        const tenantId = await fetchTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const { error } = await supabase
@@ -76,7 +76,7 @@ export async function updateLossReason(id: string, name: string) {
 
 export async function deleteLossReason(id: string) {
     try {
-        const tenantId = await fetchTenantId();
+        const tenantId = await fetchTenantId({ area: "configuracoes" });
         const supabase = await createClient();
 
         const { error } = await supabase

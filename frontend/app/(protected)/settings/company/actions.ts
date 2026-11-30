@@ -32,7 +32,7 @@ export async function updateCompanyName(newName: string) {
             throw new Error("O nome da empresa deve ter pelo menos 2 caracteres.");
         }
 
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!; 
         const adminClient = createClient(supabaseUrl, supabaseKey);

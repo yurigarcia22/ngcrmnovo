@@ -4,6 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/utils/supabase/server";
 import { getTenantId, getCurrentProfile } from "@/app/actions";
 import { revalidatePath } from "next/cache";
+import { getTenantModules } from "@/lib/modules";
+import { AREAS } from "@/lib/access-core";
 
 export async function getMembers() {
     try {
@@ -41,7 +43,7 @@ export async function getMembers() {
 
 export async function inviteMember(formData: FormData) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const emailToInvite = formData.get('email')?.toString().toLowerCase().trim();
 
         if (!emailToInvite) throw new Error("Email é obrigatório");
@@ -127,7 +129,7 @@ export async function inviteMember(formData: FormData) {
 
 export async function revokeInvite(inviteId: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabaseAdmin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -150,7 +152,7 @@ export async function revokeInvite(inviteId: string) {
 
 export async function removeMember(userId: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = await createServerClient();
         const { data: { user: currentUser } } = await supabase.auth.getUser();
 
@@ -223,7 +225,7 @@ export async function removeMember(userId: string) {
 
 export async function updateMemberRole(userId: string, newRole: 'admin' | 'vendedor') {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = await createServerClient();
 
         // Security: Ensure current user is allowed to change roles (omitted for now, assuming UI restriction + basic auth)
@@ -266,54 +268,84 @@ export async function updateMemberRole(userId: string, newRole: 'admin' | 'vende
     }
 }
 
+
+/** Areas que a empresa tem (modulos ligados + as que nao dependem de modulo) e funis de vendas. */
+export async function getAccessOptions() {
+    try {
+        const me = await getCurrentProfile();
+        if (!me || me.role !== "admin") throw new Error("Apenas administradores.");
+        const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+        const [modules, { data: pipes }] = await Promise.all([
+            getTenantModules(me.tenantId),
+            admin.from("pipelines").select("id, name").eq("tenant_id", me.tenantId).eq("kind", "deals").order("created_at"),
+        ]);
+        const areas = AREAS
+            .filter((a) => !a.module || (modules as any)[a.module] === true)
+            .map((a) => ({ key: a.key, label: a.label, hint: a.hint }));
+        return { success: true, areas, pipelines: (pipes ?? []).map((p: any) => ({ id: Number(p.id), name: p.name as string })) };
+    } catch (error: any) {
+        return { success: false, error: error.message, areas: [], pipelines: [] };
+    }
+}
+
 /**
- * Acesso por funil (parceiro). pipelineIds = funis que a pessoa pode ver; null = acesso total.
- * Quem tem restricao so ve a aba Leads com esses funis (regras do banco, actions e rotas).
- * A marca vai no app_metadata do login (so a chave de servico grava) e vale no proximo
- * login da pessoa ou em ate 1 hora, quando o token dela renova.
+ * Permissoes de uma pessoa: AREAS que ela ve e FUNIS que ela ve.
+ *  - areas null = todas as areas da empresa; pipelines null = todos os funis.
+ *  - funis escolhidos = so a area Leads (as outras mostram dados de todos os funis).
+ * Grava no app_metadata do login (so a chave de servico grava) e desconecta a pessoa,
+ * pra ela entrar de novo ja com as permissoes novas. Vale em menu, rotas, servidor e banco.
  */
-export async function setMemberPipelineAccess(userId: string, pipelineIds: number[] | null) {
+export async function setMemberAccess(userId: string, input: { areas: string[] | null; pipelines: number[] | null }) {
     try {
         const me = await getCurrentProfile();
         if (!me) throw new Error("Não autenticado.");
-        if (me.role !== "admin") throw new Error("Apenas administradores mudam o acesso.");
-        if (userId === me.userId) throw new Error("Você não pode restringir o seu próprio acesso.");
+        if (me.role !== "admin") throw new Error("Apenas administradores mudam permissões.");
+        if (userId === me.userId) throw new Error("Você não pode mudar as suas próprias permissões.");
 
-        const admin = createClient(
-            process.env.NEXT_PUBLIC_SUPABASE_URL!,
-            process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
+        const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
         const { data: target } = await admin.from("profiles").select("id, tenant_id").eq("id", userId).maybeSingle();
         if (!target || target.tenant_id !== me.tenantId) throw new Error("Usuário não encontrado nesta empresa.");
 
-        let ids: number[] | null = null;
-        if (pipelineIds && pipelineIds.length > 0) {
+        let pipelines: number[] | null = null;
+        if (input.pipelines && input.pipelines.length > 0) {
             const { data: pipes } = await admin
-                .from("pipelines")
-                .select("id")
-                .eq("tenant_id", me.tenantId)
-                .eq("kind", "deals")
-                .in("id", pipelineIds.map(Number));
-            ids = (pipes ?? []).map((p: any) => Number(p.id));
-            if (ids.length === 0) throw new Error("Escolha pelo menos um funil de vendas desta empresa.");
+                .from("pipelines").select("id")
+                .eq("tenant_id", me.tenantId).eq("kind", "deals")
+                .in("id", input.pipelines.map(Number));
+            pipelines = (pipes ?? []).map((p: any) => Number(p.id));
+            if (pipelines.length === 0) throw new Error("Escolha pelo menos um funil de vendas desta empresa.");
+        }
+
+        const known = new Set<string>(AREAS.map((a) => a.key));
+        let areas: string[] | null = null;
+        if (pipelines) {
+            areas = ["leads"];
+        } else if (input.areas) {
+            areas = [...new Set(input.areas.filter((a) => known.has(a)))];
+            if (areas.length === 0) throw new Error("Escolha pelo menos uma área.");
         }
 
         const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
-            app_metadata: { allowed_pipelines: ids },
+            app_metadata: { allowed_pipelines: pipelines, allowed_areas: areas },
         });
         if (authErr) throw authErr;
 
-        // Restrito nunca fica admin.
         const { error: profErr } = await admin
             .from("profiles")
-            .update(ids ? { allowed_pipeline_ids: ids, role: "vendedor" } : { allowed_pipeline_ids: null })
+            .update(pipelines
+                ? { allowed_pipeline_ids: pipelines, allowed_areas: areas, role: "vendedor" } // restrito a funil nunca fica admin
+                : { allowed_pipeline_ids: null, allowed_areas: areas })
             .eq("id", userId);
         if (profErr) throw profErr;
+
+        // Desconecta: o proximo login ja vem com as permissoes novas em todas as camadas.
+        const { error: revErr } = await admin.rpc("admin_revoke_user_sessions", { p_user: userId });
+        if (revErr) console.error("admin_revoke_user_sessions:", revErr.message);
 
         revalidatePath("/settings/team");
         return { success: true };
     } catch (error: any) {
-        console.error("setMemberPipelineAccess Error:", error);
+        console.error("setMemberAccess Error:", error);
         return { success: false, error: error.message };
     }
 }

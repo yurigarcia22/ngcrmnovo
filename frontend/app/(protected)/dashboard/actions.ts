@@ -60,7 +60,7 @@ export async function setMeetingOutcome(input: {
     clear?: boolean;
 }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "dashboard" });
         const profile = await getCurrentProfile();
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -126,7 +126,7 @@ export async function setMeetingOutcome(input: {
 
 export async function getDashboardData(filters?: { period?: string; userId?: string; startDate?: string; endDate?: string }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "dashboard" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -519,7 +519,7 @@ export async function getDashboardData(filters?: { period?: string; userId?: str
 
 export async function getWonDealsDetails(filters?: { period?: string; userId?: string; startDate?: string; endDate?: string }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "dashboard" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -555,7 +555,7 @@ export async function getWonDealsDetails(filters?: { period?: string; userId?: s
 // =====================================================================
 export async function getColdMeetingsDetails(filters?: { period?: string; userId?: string; startDate?: string; endDate?: string }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "dashboard" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -656,7 +656,7 @@ export async function getSellersPerformance(filters?: {
     endDate?: string;
 }) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "dashboard" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

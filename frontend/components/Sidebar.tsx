@@ -34,13 +34,15 @@ import type { TenantModulesMap } from "@/lib/modules";
 export default function Sidebar({
     initialOpen = true,
     modules,
-    restricted = false,
+    areas = null,
 }: {
     initialOpen?: boolean;
     modules: TenantModulesMap;
-    /** Usuario restrito a funis (parceiro): so Leads e Sair. */
-    restricted?: boolean;
+    /** Areas liberadas da pessoa (Configuracoes > Equipe > Permissoes); null = todas. */
+    areas?: string[] | null;
 }) {
+    // Meu Dia, Inteligencia e Configuracoes nao sao modulos da empresa: dependem so da pessoa.
+    const canSee = (area: string) => !areas || areas.includes(area);
     const [open, setOpen] = useState(initialOpen);
     const [isMounted, setIsMounted] = useState(false);
     const [unread, setUnread] = useState(0);
@@ -180,7 +182,7 @@ export default function Sidebar({
                     />
                 )}
 
-                {!restricted && (
+                {canSee("meu_dia") && (
                     <Option
                         Icon={CheckSquare}
                         title="Meu Dia"
@@ -241,7 +243,7 @@ export default function Sidebar({
                         open={open}
                     />
                 )}
-                {!restricted && (
+                {canSee("inteligencia") && (
                     <Option
                         Icon={BrainCircuit}
                         title="Inteligência"
@@ -305,7 +307,7 @@ export default function Sidebar({
             {/* Footer / Settings Area */}
             <div className="p-4 mt-auto border-t border-slate-200/80 bg-slate-50">
                 <div className="space-y-1.5">
-                    {!restricted && (
+                    {canSee("configuracoes") && (
                         <Option
                             Icon={Settings}
                             title="Configurações"

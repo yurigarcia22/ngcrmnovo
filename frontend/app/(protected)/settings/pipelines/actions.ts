@@ -44,7 +44,7 @@ export async function getPipelines(kind?: "deals" | "cold_call") {
 
 export async function createPipeline(name: string, kind: "deals" | "cold_call" = "deals") {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -100,7 +100,7 @@ export async function createPipeline(name: string, kind: "deals" | "cold_call" =
 
 export async function deletePipeline(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -175,7 +175,7 @@ export async function getStages(pipelineId: string) {
 
 export async function createStage(pipelineId: string, name: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -215,7 +215,7 @@ export async function createStage(pipelineId: string, name: string) {
 
 export async function updateStage(stageId: string, updates: any) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -237,7 +237,7 @@ export async function updateStage(stageId: string, updates: any) {
 
 export async function deleteStage(stageId: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -287,7 +287,7 @@ export async function setStageFlag(
     value: boolean
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -342,7 +342,7 @@ export async function setPipelineDefault(
     pipelineId: string
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -386,7 +386,7 @@ export async function setPipelineDefault(
 
 export async function updateStagesOrder(items: { id: string; position: number; pipeline_id: string }[]) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -424,7 +424,7 @@ export async function setPipelineWhatsappInbox(
     enabled: boolean
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -455,7 +455,7 @@ export async function setPipelineInGoals(
     enabled: boolean
 ): Promise<{ success: boolean; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ area: "configuracoes" });
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

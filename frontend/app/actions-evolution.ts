@@ -11,7 +11,7 @@ import { isModuleEnabled } from "@/lib/modules";
 // webhook de qualquer numero. Agora so quem esta logado numa conta com Webinar ligado.
 async function assertWebinarUser(): Promise<string | null> {
   try {
-    const tenantId = await getTenantId();
+    const tenantId = await getTenantId({ area: "webinar" });
     if (!(await isModuleEnabled(tenantId, "webinar"))) return "Módulo Webinar desativado.";
     return null;
   } catch (e: any) {
