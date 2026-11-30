@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { encrypt, decrypt } from "@/lib/encryption";
 import { renderTemplate, extractVariables } from "@/lib/email-template-renderer";
+import { nomeCurtoEmpresa, quandoConversamos, primeiroNome, textoParaHtml } from "@/lib/email-contato";
 import nodemailer from "nodemailer";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
@@ -549,11 +550,29 @@ export async function sendEmail(composerData: {
     opportunity_id?: string;
     in_reply_to?: string;
     thread_id?: string;
+    attachments?: { filename: string; contentType?: string; base64: string }[];
 }) {
     try {
         const tenantId = await getEmailTenantId();
         const userId = await getCurrentUserId();
         const supabase = getAdminClient();
+
+        // Anexos: ate 10 arquivos e 20 MB no total (o Zoho recusa acima de ~25 MB).
+        const anexos = (composerData.attachments || []).filter((a) => a?.filename && a?.base64);
+        if (anexos.length > 10) return { success: false, error: "No máximo 10 anexos por e-mail." };
+        const anexosBuf = anexos.map((a) => ({
+            filename: String(a.filename).slice(0, 180),
+            contentType: a.contentType || "application/octet-stream",
+            content: Buffer.from(a.base64, "base64"),
+        }));
+        const totalAnexos = anexosBuf.reduce((n, a) => n + a.content.length, 0);
+        if (totalAnexos > 20 * 1024 * 1024) return { success: false, error: "Anexos passam de 20 MB." };
+
+        // O corpo e digitado como texto: vira HTML com paragrafos e quebras de linha.
+        const corpoDigitado = composerData.body_html || "";
+        const corpoHtml = textoParaHtml(corpoDigitado);
+        const corpoTexto = composerData.body_text
+            || (corpoHtml === corpoDigitado ? corpoDigitado.replace(/<[^>]*>/g, "") : corpoDigitado);
 
         // Validate
         if (!composerData.to_emails || composerData.to_emails.length === 0) {
@@ -599,9 +618,10 @@ export async function sendEmail(composerData: {
             from: `"${account.sender_name || account.name}" <${account.email}>`,
             to: composerData.to_emails.join(', '),
             subject: composerData.subject,
-            html: composerData.body_html + (account.signature_html ? `<br/><br/>${account.signature_html}` : ''),
-            text: composerData.body_text || undefined,
+            html: corpoHtml + (account.signature_html ? `<br/>${account.signature_html}` : ''),
+            text: corpoTexto || undefined,
         };
+        if (anexosBuf.length) mailOptions.attachments = anexosBuf;
 
         if (composerData.cc_emails?.length) mailOptions.cc = composerData.cc_emails.join(', ');
         if (composerData.bcc_emails?.length) mailOptions.bcc = composerData.bcc_emails.join(', ');
@@ -625,9 +645,10 @@ export async function sendEmail(composerData: {
                 cc_emails: composerData.cc_emails || [],
                 bcc_emails: composerData.bcc_emails || [],
                 subject: composerData.subject,
-                body_html: composerData.body_html,
-                body_text: composerData.body_text || null,
-                preview_text: (composerData.body_text || composerData.body_html?.replace(/<[^>]*>/g, '') || '').substring(0, 200),
+                body_html: corpoHtml + (account.signature_html ? `<br/>${account.signature_html}` : ''),
+                body_text: corpoTexto || null,
+                preview_text: (corpoTexto || '').substring(0, 200),
+                has_attachments: anexosBuf.length > 0,
                 status: 'sending',
                 in_reply_to: composerData.in_reply_to || null,
                 created_by: userId,
@@ -636,6 +657,16 @@ export async function sendEmail(composerData: {
             .single();
 
         if (msgError) throw msgError;
+
+        if (anexosBuf.length) {
+            await supabase.from("email_attachments").insert(anexosBuf.map((a) => ({
+                tenant_id: tenantId,
+                message_id: message.id,
+                file_name: a.filename,
+                mime_type: a.contentType,
+                file_size: a.content.length,
+            })));
+        }
 
         // Send via SMTP
         try {
@@ -678,6 +709,102 @@ export async function sendEmail(composerData: {
         }
     } catch (error: any) {
         console.error("sendEmail Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
+/**
+ * Dados do lead pro e-mail de prospeccao: destinatario e variaveis
+ * ({{decisor}}, {{intermediario}}, {{empresa}}, {{quando_conversamos}}...).
+ * Cold Call guarda em custom_fields; lead normal em custom_values.
+ */
+export async function getEmailComposeContext(ref: { coldLeadId?: string; dealId?: string }) {
+    try {
+        const supabase = getAdminClient();
+        let empresaCompleta = "", nomeCurto = "", decisor = "", decisorEmail = "", intermediario = "";
+        let emailEmpresa = "", nomeContato = "", conversa: string | null = null;
+        let leadId: string | undefined, opportunityId: string | undefined, contactId: string | undefined;
+
+        if (ref.coldLeadId) {
+            const tenantId = await getTenantId({ area: "cold_call" });
+            await getEmailTenantId();
+            const { data: lead } = await supabase
+                .from("cold_leads")
+                .select("id, nome, email, custom_fields, ultima_interacao")
+                .eq("id", ref.coldLeadId)
+                .eq("tenant_id", tenantId)
+                .maybeSingle();
+            if (!lead) return { success: false, error: "Lead não encontrado." };
+            const cf: any = lead.custom_fields || {};
+            empresaCompleta = lead.nome || "";
+            nomeCurto = cf.nome_curto || "";
+            decisor = cf.decisor_nome || "";
+            decisorEmail = cf.decisor_email || "";
+            intermediario = cf.intermediario_nome || "";
+            emailEmpresa = lead.email || "";
+            conversa = lead.ultima_interacao || null;
+            leadId = lead.id;
+        } else if (ref.dealId) {
+            const tenantId = await getTenantId({ area: "leads" });
+            await getEmailTenantId();
+            const { data: deal } = await supabase
+                .from("deals")
+                .select("id, title, custom_values, last_touch_at, contact_id, contacts(name, email)")
+                .eq("id", ref.dealId)
+                .eq("tenant_id", tenantId)
+                .maybeSingle();
+            if (!deal) return { success: false, error: "Lead não encontrado." };
+            const cv: any = deal.custom_values || {};
+            const ct: any = Array.isArray(deal.contacts) ? deal.contacts[0] : deal.contacts;
+            empresaCompleta = deal.title || "";
+            nomeCurto = cv.nome_curto || "";
+            decisor = cv.responsible_name || "";
+            decisorEmail = cv.responsible_email || "";
+            intermediario = cv.intermediario_nome || "";
+            emailEmpresa = ct?.email || "";
+            nomeContato = ct?.name || "";
+            // A conversa com o intermediario costuma ter sido no Cold Call de origem.
+            const { data: origem } = await supabase
+                .from("cold_leads").select("ultima_interacao")
+                .eq("tenant_id", tenantId).eq("converted_deal_id", deal.id)
+                .order("ultima_interacao", { ascending: false }).limit(1).maybeSingle();
+            conversa = origem?.ultima_interacao || deal.last_touch_at || null;
+            opportunityId = deal.id;
+            contactId = deal.contact_id || undefined;
+        } else {
+            return { success: false, error: "Lead não informado." };
+        }
+
+        const empresa = nomeCurto.trim() || nomeCurtoEmpresa(empresaCompleta);
+        const nome = decisor || nomeContato;
+        // Saudacao com o primeiro nome ("Ola, Cristiane"); o nome inteiro fica em *_completo.
+        const context: Record<string, string> = {
+            empresa,
+            empresa_completa: empresaCompleta,
+            decisor: primeiroNome(decisor),
+            decisor_completo: decisor,
+            nome,
+            primeiro_nome: primeiroNome(nome),
+            intermediario: primeiroNome(intermediario),
+            intermediario_completo: intermediario,
+            quando_conversamos: quandoConversamos(conversa),
+            email: decisorEmail || emailEmpresa,
+            responsavel: decisor,
+        };
+
+        return {
+            success: true,
+            data: {
+                to: decisorEmail || emailEmpresa,
+                context,
+                empresaCompleta,
+                leadId,
+                opportunityId,
+                contactId,
+            },
+        };
+    } catch (error: any) {
+        console.error("getEmailComposeContext Error:", error);
         return { success: false, error: error.message };
     }
 }

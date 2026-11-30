@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { dial } from "@/lib/dialer";
 import { useRouter } from "next/navigation";
 import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail } from "lucide-react";
+import { nomeCurtoEmpresa } from "@/lib/email-contato";
 import { addColdLeadNote, getColdLeadNotes, createTask, updateColdLeadNote, createColdCallFollowup, getColdCallFollowups, updateColdCallFollowup, startConversationForPhone } from "@/app/actions";
 import { registerColdLeadStage } from "@/app/(protected)/cold-call/actions";
 import { formatPhoneBR } from "@/lib/br-time";
@@ -65,6 +66,10 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
     // Decisor (nome + telefone direto pra WhatsApp), guardado em custom_fields.
     const [decisorNome, setDecisorNome] = useState<string>(((lead.custom_fields as any)?.decisor_nome) || "");
     const [decisorTelefone, setDecisorTelefone] = useState<string>(((lead.custom_fields as any)?.decisor_telefone) || "");
+    // Pro e-mail de prospeccao: e-mail do decisor, quem atendeu e o nome curto da empresa.
+    const [decisorEmail, setDecisorEmail] = useState<string>(((lead.custom_fields as any)?.decisor_email) || "");
+    const [intermediario, setIntermediario] = useState<string>(((lead.custom_fields as any)?.intermediario_nome) || "");
+    const [nomeCurto, setNomeCurto] = useState<string>(((lead.custom_fields as any)?.nome_curto) || "");
     const [savingDecisor, setSavingDecisor] = useState(false);
     const [openingChat, setOpeningChat] = useState(false);
 
@@ -176,6 +181,9 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
             setLocalEmail(lead.email || "");
             setDecisorNome(((lead.custom_fields as any)?.decisor_nome) || "");
             setDecisorTelefone(((lead.custom_fields as any)?.decisor_telefone) || "");
+            setDecisorEmail(((lead.custom_fields as any)?.decisor_email) || "");
+            setIntermediario(((lead.custom_fields as any)?.intermediario_nome) || "");
+            setNomeCurto(((lead.custom_fields as any)?.nome_curto) || "");
             setEditForm({
                 nome: lead.nome || "",
                 nicho: lead.nicho || "",
@@ -439,12 +447,20 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
     };
 
     async function handleSaveDecisor() {
+        const email = decisorEmail.trim();
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            toast.error("E-mail do decisor inválido");
+            return false;
+        }
         setSavingDecisor(true);
         try {
             const merged = {
                 ...(((lead.custom_fields as any)) || {}),
                 decisor_nome: decisorNome.trim(),
                 decisor_telefone: decisorTelefone.trim(),
+                decisor_email: email,
+                intermediario_nome: intermediario.trim(),
+                nome_curto: nomeCurto.trim(),
             };
             const res = await fetch(`/api/cold-leads/${lead.id}`, {
                 method: 'PATCH',
@@ -454,12 +470,23 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
             if (!res.ok) throw new Error("Falha ao salvar");
             const updated = await res.json();
             (onLeadUpdate ?? onActionComplete)(updated as ColdLead);
-            toast.success("Decisor salvo!");
+            toast.success("Contato salvo!");
+            return true;
         } catch (e) {
-            toast.error("Erro ao salvar decisor");
+            toast.error("Erro ao salvar contato");
+            return false;
         } finally {
             setSavingDecisor(false);
         }
+    }
+
+    // Abre o e-mail ja com os dados do lead (decisor, intermediario, empresa).
+    // Salva antes, pra nada digitado aqui ficar de fora do template.
+    async function handleEmailDecisor() {
+        const ok = await handleSaveDecisor();
+        if (!ok) return;
+        const to = decisorEmail.trim() || localEmail;
+        router.push(`/emails?compose=true&cold_lead=${encodeURIComponent(lead.id)}${to ? `&to=${encodeURIComponent(to)}` : ""}`);
     }
 
     const handleDelete = async () => {
@@ -764,7 +791,7 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    router.push(`/emails?compose=true&to=${encodeURIComponent(localEmail)}`);
+                                                    router.push(`/emails?compose=true&cold_lead=${encodeURIComponent(lead.id)}&to=${encodeURIComponent(decisorEmail.trim() || localEmail)}`);
                                                 }}
                                                 className="h-9 w-9 flex items-center justify-center rounded-md bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-colors"
                                                 title="Enviar E-mail"
@@ -787,14 +814,23 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                                 </div>
                             </div>
 
-                            {/* Decisor (nome + telefone direto pra WhatsApp) */}
+                            {/* Decisor (nome + telefone direto pra WhatsApp) e dados pro e-mail */}
                             <div className="space-y-2">
-                                <label className="text-xs font-semibold text-slate-700">Decisor</label>
+                                <label className="text-xs font-semibold text-slate-700">Decisor e intermediário</label>
                                 <div className="bg-slate-50 border border-slate-100 rounded-lg p-3 space-y-2">
                                     <Input
                                         value={decisorNome}
                                         onChange={(e) => setDecisorNome(e.target.value)}
                                         placeholder="Nome do decisor"
+                                        aria-label="Nome do decisor"
+                                        className="bg-white text-slate-900 h-9 text-sm"
+                                    />
+                                    <Input
+                                        type="email"
+                                        value={decisorEmail}
+                                        onChange={(e) => setDecisorEmail(e.target.value)}
+                                        placeholder="E-mail do decisor (vazio = e-mail do escritório)"
+                                        aria-label="E-mail do decisor"
                                         className="bg-white text-slate-900 h-9 text-sm"
                                     />
                                     <div className="flex items-center gap-2">
@@ -815,14 +851,46 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                                             </button>
                                         )}
                                     </div>
-                                    <Button
-                                        size="sm"
-                                        onClick={handleSaveDecisor}
-                                        disabled={savingDecisor}
-                                        className="w-full h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
-                                    >
-                                        {savingDecisor ? "Salvando..." : "Salvar decisor"}
-                                    </Button>
+                                    <Input
+                                        value={intermediario}
+                                        onChange={(e) => setIntermediario(e.target.value)}
+                                        placeholder="Intermediário (quem atendeu e passou o contato)"
+                                        aria-label="Intermediário"
+                                        className="bg-white text-slate-900 h-9 text-sm"
+                                    />
+                                    <div>
+                                        <Input
+                                            value={nomeCurto}
+                                            onChange={(e) => setNomeCurto(e.target.value)}
+                                            placeholder={nomeCurtoEmpresa(lead.nome) || "Nome da empresa no e-mail"}
+                                            aria-label="Nome da empresa no e-mail"
+                                            className="bg-white text-slate-900 h-9 text-sm"
+                                        />
+                                        <p className="mt-1 text-[11px] text-slate-500">
+                                            Nome da empresa no e-mail. Vazio = <b className="text-slate-700">{nomeCurtoEmpresa(lead.nome) || "nome do lead"}</b>
+                                        </p>
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <Button
+                                            size="sm"
+                                            onClick={() => handleSaveDecisor()}
+                                            disabled={savingDecisor}
+                                            className="flex-1 h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                                        >
+                                            {savingDecisor ? "Salvando..." : "Salvar"}
+                                        </Button>
+                                        {(decisorEmail.trim() || localEmail) && (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={handleEmailDecisor}
+                                                disabled={savingDecisor}
+                                                className="flex-1 h-8 text-xs font-bold border-blue-200 text-blue-700 hover:bg-blue-50"
+                                            >
+                                                <Mail className="h-3.5 w-3.5 mr-1" /> Mandar e-mail
+                                            </Button>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
 

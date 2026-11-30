@@ -33,6 +33,7 @@ export default function EmailInboxPage() {
     const [selectedMessage, setSelectedMessage] = useState<any>(null);
     const [showComposer, setShowComposer] = useState(false);
     const [composerDefaultTo, setComposerDefaultTo] = useState('');
+    const [composerLead, setComposerLead] = useState<{ coldLeadId?: string; dealId?: string }>({});
     const [search, setSearch] = useState('');
     const [filterAccount, setFilterAccount] = useState('');
     const [viewTab, setViewTab] = useState<Tab>('all');
@@ -83,9 +84,11 @@ export default function EmailInboxPage() {
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         if (params.get('compose') === 'true') {
-            setShowComposer(true);
             const toStr = params.get('to');
             if (toStr) setComposerDefaultTo(decodeURIComponent(toStr));
+            // Veio de um lead (Cold Call ou lead normal): o e-mail ja abre com os dados dele.
+            setComposerLead({ coldLeadId: params.get('cold_lead') || undefined, dealId: params.get('deal') || undefined });
+            setShowComposer(true);
             window.history.replaceState(null, '', '/emails');
         }
     }, []);
@@ -385,7 +388,14 @@ export default function EmailInboxPage() {
                 </div>
             </div>
 
-            <EmailComposer isOpen={showComposer} onClose={() => { setShowComposer(false); setComposerDefaultTo(''); }} onSent={() => fetchData()} defaultTo={composerDefaultTo} />
+            <EmailComposer
+                isOpen={showComposer}
+                onClose={() => { setShowComposer(false); setComposerDefaultTo(''); setComposerLead({}); }}
+                onSent={() => fetchData()}
+                defaultTo={composerDefaultTo}
+                coldLeadId={composerLead.coldLeadId}
+                dealId={composerLead.dealId}
+            />
         </div>
     );
 }

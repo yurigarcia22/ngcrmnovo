@@ -53,6 +53,9 @@ export async function ensureDealForColdLead(
             const customValues: any = {};
             if (lead.custom_fields?.decisor_nome) customValues.responsible_name = lead.custom_fields.decisor_nome;
             if (lead.custom_fields?.decisor_telefone) customValues.responsible_direct_phone = lead.custom_fields.decisor_telefone;
+            if (lead.custom_fields?.decisor_email) customValues.responsible_email = lead.custom_fields.decisor_email;
+            if (lead.custom_fields?.intermediario_nome) customValues.intermediario_nome = lead.custom_fields.intermediario_nome;
+            if (lead.custom_fields?.nome_curto) customValues.nome_curto = lead.custom_fields.nome_curto;
 
             const { data: newDeal, error: dErr } = await admin
                 .from('deals')

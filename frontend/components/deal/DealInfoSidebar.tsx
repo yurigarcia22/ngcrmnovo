@@ -11,6 +11,7 @@ import { toast } from "@/lib/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useVocab } from "@/components/providers/VocabProvider";
 import ContactPets from "@/components/pets/ContactPets";
+import DealEmailContact from "@/components/deal/DealEmailContact";
 
 export default function DealInfoSidebar({ deal, teamMembers, pipelines, availableTags, products = [], dealItems = [], lossReasons = [], acquisitionChannels = [] }: any) {
     const router = useRouter();
@@ -1056,6 +1057,11 @@ export default function DealInfoSidebar({ deal, teamMembers, pipelines, availabl
                             })}
                         </div>
                     </div>
+
+                    <hr className="border-slate-100" />
+
+                    {/* DECISOR E INTERMEDIARIO (pro e-mail de prospeccao) */}
+                    <DealEmailContact deal={deal} />
 
                     <hr className="border-slate-100" />
 

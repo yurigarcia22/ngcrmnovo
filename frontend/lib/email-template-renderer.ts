@@ -3,6 +3,9 @@
 // ============================================================
 
 export interface TemplateContext {
+    decisor?: string;
+    intermediario?: string;
+    quando_conversamos?: string;
     nome?: string;
     primeiro_nome?: string;
     empresa?: string;
@@ -27,9 +30,12 @@ const VARIABLE_REGEX = /\{\{(\w+)\}\}/g;
  */
 export function getAvailableVariables(): { key: string; label: string; example: string }[] {
     return [
+        { key: 'decisor', label: 'Decisor', example: 'Cristiane' },
+        { key: 'intermediario', label: 'Intermediário (quem atendeu)', example: 'Gabriel' },
+        { key: 'empresa', label: 'Empresa (nome curto)', example: 'VEC Contabilidade' },
+        { key: 'quando_conversamos', label: 'Quando conversamos', example: 'hoje / ontem / na segunda-feira' },
         { key: 'nome', label: 'Nome Completo', example: 'João Silva' },
         { key: 'primeiro_nome', label: 'Primeiro Nome', example: 'João' },
-        { key: 'empresa', label: 'Empresa', example: 'Acme Corp' },
         { key: 'email', label: 'E-mail', example: 'joao@acme.com' },
         { key: 'telefone', label: 'Telefone', example: '(11) 99999-0000' },
         { key: 'cargo', label: 'Cargo', example: 'Gerente Comercial' },

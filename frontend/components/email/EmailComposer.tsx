@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { X, Send, Paperclip, ChevronDown, ChevronUp, FileText, Loader2 } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { X, Send, Paperclip, ChevronDown, ChevronUp, FileText, Loader2, Building2, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { sendEmail, getEmailAccounts, getEmailTemplates } from '@/app/actions-email';
-import { renderTemplate, getAvailableVariables } from '@/lib/email-template-renderer';
+import { sendEmail, getEmailAccounts, getEmailTemplates, getEmailComposeContext } from '@/app/actions-email';
+import { extractVariables } from '@/lib/email-template-renderer';
 import type { TemplateContext } from '@/lib/email-template-renderer';
 
 interface EmailComposerProps {
@@ -18,6 +18,44 @@ interface EmailComposerProps {
     contactId?: string;
     opportunityId?: string;
     templateContext?: TemplateContext;
+    /** Lead de origem: preenche destinatario e variaveis do template. */
+    coldLeadId?: string;
+    dealId?: string;
+}
+
+type Anexo = { filename: string; contentType: string; size: number; base64: string };
+
+const MAX_ANEXOS_BYTES = 20 * 1024 * 1024;
+// Variavel sem valor vira [[nome]] no texto, pra ninguem mandar "Olá, , tudo bem?".
+const FALTA = /\[\[(\w+)\]\]/g;
+
+const VAR_LABEL: Record<string, string> = {
+    decisor: 'decisor',
+    intermediario: 'intermediário',
+    empresa: 'empresa',
+    quando_conversamos: 'quando conversamos',
+    nome: 'nome',
+    primeiro_nome: 'primeiro nome',
+};
+
+function preencher(texto: string, ctx: TemplateContext) {
+    return texto.replace(/\{\{(\w+)\}\}/g, (_m, v) => {
+        const val = ctx[v];
+        return val !== undefined && val !== '' ? val : `[[${v}]]`;
+    });
+}
+
+function tamanho(b: number) {
+    return b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+}
+
+function lerBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1] || '');
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+    });
 }
 
 export function EmailComposer({
@@ -30,6 +68,8 @@ export function EmailComposer({
     contactId,
     opportunityId,
     templateContext,
+    coldLeadId,
+    dealId,
 }: EmailComposerProps) {
     const [accounts, setAccounts] = useState<any[]>([]);
     const [templates, setTemplates] = useState<any[]>([]);
@@ -37,6 +77,10 @@ export function EmailComposer({
     const [sending, setSending] = useState(false);
     const [showCcBcc, setShowCcBcc] = useState(false);
     const [showTemplates, setShowTemplates] = useState(false);
+    const [ctx, setCtx] = useState<TemplateContext>({});
+    const [leadInfo, setLeadInfo] = useState<{ empresaCompleta: string; leadId?: string; opportunityId?: string; contactId?: string } | null>(null);
+    const [anexos, setAnexos] = useState<Anexo[]>([]);
+    const fileRef = useRef<HTMLInputElement>(null);
 
     const [form, setForm] = useState({
         account_id: '',
@@ -50,20 +94,27 @@ export function EmailComposer({
 
     useEffect(() => {
         if (isOpen) {
-            loadData();
+            setAnexos([]);
+            setLeadInfo(null);
+            setCtx(templateContext || {});
             setForm(prev => ({
                 ...prev,
                 to: defaultTo || '',
                 subject: defaultSubject || '',
+                body_html: '',
+                template_id: '',
             }));
+            loadData();
         }
-    }, [isOpen]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, coldLeadId, dealId]);
 
     const loadData = async () => {
         setLoading(true);
-        const [accRes, tplRes] = await Promise.all([
+        const [accRes, tplRes, ctxRes] = await Promise.all([
             getEmailAccounts(),
             getEmailTemplates(),
+            coldLeadId || dealId ? getEmailComposeContext({ coldLeadId, dealId }) : Promise.resolve(null),
         ]);
         if (accRes.success && accRes.data) {
             setAccounts(accRes.data);
@@ -73,26 +124,55 @@ export function EmailComposer({
         if (tplRes.success && tplRes.data) {
             setTemplates(tplRes.data);
         }
+        if (ctxRes) {
+            if (ctxRes.success && ctxRes.data) {
+                const d = ctxRes.data;
+                setCtx({ ...(templateContext || {}), ...d.context });
+                setLeadInfo({ empresaCompleta: d.empresaCompleta, leadId: d.leadId, opportunityId: d.opportunityId, contactId: d.contactId });
+                if (d.to) setForm(prev => ({ ...prev, to: prev.to || d.to }));
+            } else {
+                toast.error(ctxRes.error || 'Não consegui ler os dados do lead.');
+            }
+        }
         setLoading(false);
     };
 
     const applyTemplate = (template: any) => {
-        let subject = template.subject;
-        let bodyHtml = template.body_html;
-
-        if (templateContext) {
-            subject = renderTemplate(subject, templateContext);
-            bodyHtml = renderTemplate(bodyHtml, templateContext);
-        }
-
-        setForm(prev => ({
-            ...prev,
-            subject,
-            body_html: bodyHtml,
-            template_id: template.id,
-        }));
+        const subject = preencher(template.subject || '', ctx);
+        const bodyHtml = preencher(template.body_html || '', ctx);
+        setForm(prev => ({ ...prev, subject, body_html: bodyHtml, template_id: template.id }));
         setShowTemplates(false);
-        toast.success(`Template "${template.name}" aplicado!`);
+        const faltando = Array.from(new Set(extractVariables(`${template.subject} ${template.body_html}`)
+            .filter(v => ctx[v] === undefined || ctx[v] === '')));
+        if (faltando.length) {
+            toast.warning(`Falta preencher: ${faltando.map(v => VAR_LABEL[v] || v).join(', ')}`, {
+                description: 'Troque o que está entre [[ ]] no texto ou preencha no lead.',
+            });
+        } else {
+            toast.success(`Template "${template.name}" aplicado!`);
+        }
+    };
+
+    const addFiles = async (files: FileList | null) => {
+        if (!files?.length) return;
+        const novos: Anexo[] = [];
+        for (const f of Array.from(files)) {
+            try {
+                novos.push({ filename: f.name, contentType: f.type || 'application/octet-stream', size: f.size, base64: await lerBase64(f) });
+            } catch {
+                toast.error(`Não consegui ler ${f.name}`);
+            }
+        }
+        setAnexos(prev => {
+            const todos = [...prev, ...novos];
+            const total = todos.reduce((n, a) => n + a.size, 0);
+            if (total > MAX_ANEXOS_BYTES) {
+                toast.error('Os anexos passam de 20 MB.');
+                return prev;
+            }
+            return todos;
+        });
+        if (fileRef.current) fileRef.current.value = '';
     };
 
     const handleSend = async () => {
@@ -100,6 +180,10 @@ export function EmailComposer({
         if (!form.to.trim()) return toast.error('Informe o destinatário.');
         if (!form.subject.trim()) return toast.error('Informe o assunto.');
         if (!form.body_html.trim()) return toast.error('Escreva o corpo do e-mail.');
+        const pendentes = Array.from(new Set([...`${form.subject} ${form.body_html}`.matchAll(FALTA)].map(m => m[1])));
+        if (pendentes.length) {
+            return toast.error(`Ainda falta preencher: ${pendentes.map(v => VAR_LABEL[v] || v).join(', ')}`);
+        }
 
         setSending(true);
         const toEmails = form.to.split(/[,;]/).map(e => e.trim()).filter(Boolean);
@@ -114,9 +198,10 @@ export function EmailComposer({
             subject: form.subject,
             body_html: form.body_html,
             template_id: form.template_id || undefined,
-            lead_id: leadId,
-            contact_id: contactId,
-            opportunity_id: opportunityId,
+            lead_id: leadId || leadInfo?.leadId,
+            contact_id: contactId || leadInfo?.contactId,
+            opportunity_id: opportunityId || leadInfo?.opportunityId,
+            attachments: anexos.map(a => ({ filename: a.filename, contentType: a.contentType, base64: a.base64 })),
         });
 
         setSending(false);
@@ -124,6 +209,7 @@ export function EmailComposer({
         if (res.success) {
             toast.success('E-mail enviado com sucesso!');
             setForm({ account_id: form.account_id, to: '', cc: '', bcc: '', subject: '', body_html: '', template_id: '' });
+            setAnexos([]);
             onSent?.();
             onClose();
         } else {
@@ -133,16 +219,22 @@ export function EmailComposer({
 
     if (!isOpen) return null;
 
+    const chips = [
+        ctx.decisor && `Decisor: ${ctx.decisor}`,
+        ctx.intermediario && `Intermediário: ${ctx.intermediario}`,
+        ctx.quando_conversamos && `Conversamos ${ctx.quando_conversamos}`,
+    ].filter(Boolean) as string[];
+
     return (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm">
-            <div className="bg-white rounded-t-xl sm:rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col animate-in slide-in-from-bottom-4 duration-300">
+            <div role="dialog" aria-modal="true" aria-label="Novo e-mail" className="bg-white rounded-t-xl sm:rounded-xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col animate-in slide-in-from-bottom-4 duration-300">
                 {/* Header */}
                 <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-t-xl">
                     <div className="flex items-center gap-2">
                         <Send className="w-4 h-4 text-white/80" />
                         <h2 className="text-sm font-bold text-white">Novo E-mail</h2>
                     </div>
-                    <button onClick={onClose} className="p-1 rounded-md text-white/70 hover:text-white hover:bg-white/20 transition-colors">
+                    <button onClick={onClose} aria-label="Fechar" className="p-1 rounded-md text-white/70 hover:text-white hover:bg-white/20 transition-colors">
                         <X className="w-5 h-5" />
                     </button>
                 </div>
@@ -153,12 +245,30 @@ export function EmailComposer({
                     </div>
                 ) : (
                     <>
+                        {/* Lead de origem */}
+                        {leadInfo && (
+                            <div className="mx-5 mt-3 rounded-lg border border-blue-100 bg-blue-50/60 px-3 py-2 text-xs text-slate-700">
+                                <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                                    <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                                    <span className="truncate" title={leadInfo.empresaCompleta}>{ctx.empresa || leadInfo.empresaCompleta}</span>
+                                </div>
+                                {chips.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                        {chips.map(c => <span key={c} className="px-2 py-0.5 rounded-full bg-white border border-blue-100">{c}</span>)}
+                                    </div>
+                                ) : (
+                                    <p className="mt-1 text-amber-700">Sem decisor e intermediário no lead. Preencha lá pra o template sair completo.</p>
+                                )}
+                            </div>
+                        )}
+
                         {/* Fields */}
-                        <div className="px-5 pt-4 space-y-2.5 text-sm">
+                        <div className="px-5 pt-3 space-y-2.5 text-sm">
                             {/* Account selector */}
                             <div className="flex items-center gap-2 py-1">
-                                <span className="text-xs font-bold text-slate-400 uppercase w-10">De:</span>
+                                <span className="text-xs font-bold text-slate-500 uppercase w-14">De:</span>
                                 <select
+                                    aria-label="Conta de envio"
                                     className="flex-1 h-8 rounded-md border-0 bg-slate-50 px-3 text-sm focus:ring-2 focus:ring-blue-500"
                                     value={form.account_id}
                                     onChange={e => setForm({ ...form, account_id: e.target.value })}
@@ -171,9 +281,10 @@ export function EmailComposer({
 
                             {/* To */}
                             <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-                                <span className="text-xs font-bold text-slate-400 uppercase w-10">Para:</span>
+                                <span className="text-xs font-bold text-slate-500 uppercase w-14">Para:</span>
                                 <input
                                     type="text"
+                                    aria-label="Destinatário"
                                     className="flex-1 h-8 bg-transparent outline-none text-sm text-slate-800 placeholder:text-slate-400"
                                     value={form.to}
                                     onChange={e => setForm({ ...form, to: e.target.value })}
@@ -191,21 +302,22 @@ export function EmailComposer({
                             {showCcBcc && (
                                 <>
                                     <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-                                        <span className="text-xs font-bold text-slate-400 uppercase w-10">Cc:</span>
-                                        <input type="text" className="flex-1 h-8 bg-transparent outline-none text-sm" value={form.cc} onChange={e => setForm({ ...form, cc: e.target.value })} placeholder="Cópia (opcional)" />
+                                        <span className="text-xs font-bold text-slate-500 uppercase w-14">Cc:</span>
+                                        <input type="text" aria-label="Cópia" className="flex-1 h-8 bg-transparent outline-none text-sm" value={form.cc} onChange={e => setForm({ ...form, cc: e.target.value })} placeholder="Cópia (opcional)" />
                                     </div>
                                     <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-                                        <span className="text-xs font-bold text-slate-400 uppercase w-10">Bcc:</span>
-                                        <input type="text" className="flex-1 h-8 bg-transparent outline-none text-sm" value={form.bcc} onChange={e => setForm({ ...form, bcc: e.target.value })} placeholder="Cópia oculta (opcional)" />
+                                        <span className="text-xs font-bold text-slate-500 uppercase w-14">Bcc:</span>
+                                        <input type="text" aria-label="Cópia oculta" className="flex-1 h-8 bg-transparent outline-none text-sm" value={form.bcc} onChange={e => setForm({ ...form, bcc: e.target.value })} placeholder="Cópia oculta (opcional)" />
                                     </div>
                                 </>
                             )}
 
                             {/* Subject */}
                             <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
-                                <span className="text-xs font-bold text-slate-400 uppercase w-10">Assunto:</span>
+                                <span className="text-xs font-bold text-slate-500 uppercase w-14">Assunto:</span>
                                 <input
                                     type="text"
+                                    aria-label="Assunto"
                                     className="flex-1 h-8 bg-transparent outline-none text-sm font-semibold text-slate-800 placeholder:text-slate-400 placeholder:font-normal"
                                     value={form.subject}
                                     onChange={e => setForm({ ...form, subject: e.target.value })}
@@ -228,21 +340,21 @@ export function EmailComposer({
 
                         {/* Templates dropdown */}
                         {showTemplates && (
-                            <div className="mx-5 mb-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 divide-y divide-slate-100">
+                            <div className="mx-5 mb-2 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 divide-y divide-slate-100">
                                 {templates.length === 0 ? (
-                                    <div className="p-4 text-center text-xs text-slate-400">Nenhum template disponível.</div>
+                                    <div className="p-4 text-center text-xs text-slate-500">Nenhum template disponível.</div>
                                 ) : (
                                     templates.map(t => (
                                         <button
                                             key={t.id}
                                             onClick={() => applyTemplate(t)}
-                                            className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-white transition-colors text-left"
+                                            className="w-full flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-white transition-colors text-left"
                                         >
-                                            <div>
+                                            <div className="min-w-0">
                                                 <span className="text-sm font-semibold text-slate-800">{t.name}</span>
-                                                <span className="text-xs text-slate-400 ml-2">{t.subject}</span>
+                                                <span className="block text-xs text-slate-500 truncate">{preencher(t.subject || '', ctx)}</span>
                                             </div>
-                                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-bold">{t.category}</span>
+                                            <span className="shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-bold">{t.category}</span>
                                         </button>
                                     ))
                                 )}
@@ -252,18 +364,45 @@ export function EmailComposer({
                         {/* Body */}
                         <div className="flex-1 px-5 pb-2 min-h-0">
                             <textarea
-                                className="w-full min-h-[200px] max-h-[400px] resize-y bg-white border border-slate-200 rounded-lg p-4 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 placeholder:text-slate-400"
+                                aria-label="Texto do e-mail"
+                                className="w-full min-h-[240px] max-h-[420px] resize-y bg-white border border-slate-200 rounded-lg p-4 text-sm leading-relaxed text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 placeholder:text-slate-400"
                                 value={form.body_html}
                                 onChange={e => setForm({ ...form, body_html: e.target.value })}
-                                placeholder="Escreva sua mensagem..."
+                                placeholder="Escreva sua mensagem... (a assinatura entra sozinha no final)"
                             />
+                            {/\[\[\w+\]\]/.test(`${form.subject} ${form.body_html}`) && (
+                                <p className="mt-1.5 flex items-center gap-1.5 text-xs text-amber-700">
+                                    <AlertTriangle className="w-3.5 h-3.5" /> Troque o que está entre [[ ]] antes de enviar.
+                                </p>
+                            )}
                         </div>
+
+                        {/* Anexos */}
+                        {anexos.length > 0 && (
+                            <div className="px-5 pb-2 flex flex-wrap gap-2">
+                                {anexos.map((a, i) => (
+                                    <span key={`${a.filename}-${i}`} className="inline-flex items-center gap-1.5 max-w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700">
+                                        <Paperclip className="w-3 h-3 shrink-0 text-slate-500" />
+                                        <span className="truncate max-w-[260px]" title={a.filename}>{a.filename}</span>
+                                        <span className="text-slate-500 shrink-0">{tamanho(a.size)}</span>
+                                        <button onClick={() => setAnexos(prev => prev.filter((_, j) => j !== i))} aria-label={`Tirar anexo ${a.filename}`} className="text-slate-400 hover:text-red-500">
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        )}
 
                         {/* Footer */}
                         <div className="flex items-center justify-between px-5 py-3 border-t border-slate-100 bg-slate-50 rounded-b-xl">
                             <div className="flex items-center gap-2">
-                                <button className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-md transition-colors" title="Anexar arquivo (em breve)">
-                                    <Paperclip className="w-4 h-4" />
+                                <input ref={fileRef} type="file" multiple className="hidden" onChange={e => addFiles(e.target.files)} />
+                                <button
+                                    onClick={() => fileRef.current?.click()}
+                                    className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-200 rounded-md transition-colors"
+                                    title="Anexar arquivo"
+                                >
+                                    <Paperclip className="w-4 h-4" /> Anexar
                                 </button>
                             </div>
                             <div className="flex items-center gap-2">
