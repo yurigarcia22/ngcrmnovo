@@ -85,6 +85,9 @@ export async function listCampaigns(): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data: campaigns, error } = await supabase
       .from("webinar_campaigns")
@@ -149,6 +152,9 @@ export async function getCampaign(id: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("webinar_campaigns")
@@ -251,6 +257,9 @@ export async function updateCampaign(
   input: Partial<WebinarCampaignInput> & { status?: WebinarStatus },
 ): Promise<{ success: boolean; data?: WebinarCampaign; error?: string }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("webinar_campaigns")
@@ -273,6 +282,9 @@ export async function deleteCampaign(id: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { error } = await supabase
       .from("webinar_campaigns")
@@ -295,6 +307,9 @@ export async function listCampaignLeads(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("webinar_campaign_leads")
@@ -322,6 +337,9 @@ export async function listConfirmedLeads(
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const allConfirmedStatuses: string[] = [
       "confirmed",
@@ -599,6 +617,9 @@ export async function startCampaignScraping(
   maxPerCity = 100,
 ): Promise<{ success: boolean; job_id?: string; error?: string }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
 
     const { data: campaign, error: cErr } = await supabase
@@ -680,6 +701,9 @@ export async function pollCampaignScraping(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data: campaign, error: cErr } = await supabase
       .from("webinar_campaigns")
@@ -813,6 +837,9 @@ export async function addLeadManually(
   input: { phone: string; company_name?: string; website?: string; address?: string },
 ): Promise<{ success: boolean; data?: WebinarCampaignLead; error?: string }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const phoneNormalized = normalizeBrazilianPhone(input.phone);
     if (!phoneNormalized) {
@@ -866,6 +893,9 @@ export async function deleteLeadFromCampaign(leadId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
 
     const { data: lead } = await supabase
@@ -912,6 +942,9 @@ export async function bulkImportLeads(
   errors?: string[];
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, errors: ["Não autorizado."] };
     const supabase = await createClient();
 
     // Parse linhas
@@ -1023,6 +1056,9 @@ export async function bulkDeleteLeads(
   leadIds: string[],
 ): Promise<{ success: boolean; deleted?: number; error?: string }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     if (leadIds.length === 0) {
       return { success: false, error: "Lista vazia" };
     }
@@ -1076,6 +1112,9 @@ export async function sendTestMessageToLead(leadId: string): Promise<{
   sentText?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
 
     const { data: lead, error: leadErr } = await supabase
@@ -1156,6 +1195,9 @@ export async function startCampaign(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
 
     const { data: campaign, error: cErr } = await supabase
@@ -1244,6 +1286,9 @@ export async function pauseCampaign(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data: cur } = await supabase
       .from("webinar_campaigns")
@@ -1282,6 +1327,9 @@ export async function resumeCampaign(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data: cur } = await supabase
       .from("webinar_campaigns")
@@ -1323,6 +1371,9 @@ export async function listCadenceSteps(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { data, error } = await supabase
       .from("webinar_cadence_steps")
@@ -1342,6 +1393,9 @@ export async function upsertCadenceStep(
   step: Partial<WebinarCadenceStep> & { day_offset: number; message_template: string },
 ): Promise<{ success: boolean; data?: WebinarCadenceStep; error?: string }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const payload = {
       campaign_id: campaignId,
@@ -1385,6 +1439,9 @@ export async function deleteCadenceStep(stepId: string, campaignId: string): Pro
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { error } = await supabase
       .from("webinar_cadence_steps")
@@ -1404,6 +1461,9 @@ export async function toggleLeadAiPause(
   paused: boolean,
 ): Promise<{ success: boolean; error?: string; cancelledPending?: number }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
     const supabase = await createClient();
     const { error } = await supabase
       .from("webinar_campaign_leads")
@@ -1637,6 +1697,13 @@ export async function validateCampaignLeads(
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
+    // Usa a chave de servico: confere se a campanha e da conta de quem pediu.
+    const { data: ownCampaign } = await createServiceClient()
+      .from("webinar_campaigns").select("id").eq("id", campaignId).eq("tenant_id", authTenant).maybeSingle();
+    if (!ownCampaign) return { success: false, error: "Campanha não encontrada." };
     const { validateWhatsAppBatch, extractContactsFromWebsite } = await import(
       "@/lib/webinar/whatsapp-validator"
     );
@@ -1791,6 +1858,13 @@ export async function getValidationStats(campaignId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Login + modulo Webinar ligado (antes so a regra do banco segurava).
+    const authTenant = await getTenantId();
+    if (!authTenant) return { success: false, error: "Não autorizado." };
+    // Usa a chave de servico: confere se a campanha e da conta de quem pediu.
+    const { data: ownCampaign } = await createServiceClient()
+      .from("webinar_campaigns").select("id").eq("id", campaignId).eq("tenant_id", authTenant).maybeSingle();
+    if (!ownCampaign) return { success: false, error: "Campanha não encontrada." };
     const supabase = createServiceClient();
     const { data, error } = await supabase
       .from("webinar_campaign_leads")

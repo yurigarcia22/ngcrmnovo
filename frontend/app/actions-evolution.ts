@@ -4,6 +4,20 @@ import {
   listEvolutionInstances,
   setEvolutionWebhook,
 } from "@/lib/webinar/evolution";
+import { getTenantId } from "@/app/actions";
+import { isModuleEnabled } from "@/lib/modules";
+
+// Antes qualquer um (sem login) listava os numeros de todos os clientes e trocava o
+// webhook de qualquer numero. Agora so quem esta logado numa conta com Webinar ligado.
+async function assertWebinarUser(): Promise<string | null> {
+  try {
+    const tenantId = await getTenantId();
+    if (!(await isModuleEnabled(tenantId, "webinar"))) return "Módulo Webinar desativado.";
+    return null;
+  } catch (e: any) {
+    return e?.message ?? "Não autorizado.";
+  }
+}
 
 export async function listAvailableInstances(): Promise<{
   success: boolean;
@@ -16,6 +30,8 @@ export async function listAvailableInstances(): Promise<{
   error?: string;
 }> {
   try {
+    const deny = await assertWebinarUser();
+    if (deny) return { success: false, error: deny };
     const all = await listEvolutionInstances();
     return {
       success: true,
@@ -36,6 +52,8 @@ export async function syncWebhooksForInstances(instanceNames: string[]): Promise
   results?: Array<{ instance: string; ok: boolean; error?: string }>;
   error?: string;
 }> {
+  const deny = await assertWebinarUser();
+  if (deny) return { success: false, error: deny };
   const url = process.env.N8N_WEBINAR_WEBHOOK_URL;
   if (!url) {
     return {

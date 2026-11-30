@@ -85,6 +85,12 @@ export async function getCurrentProfile(): Promise<{ userId: string; tenantId: s
 }
 
 export async function updateTag(tagId: string, name: string, color: string) {
+    let tenantId: string;
+    try {
+        tenantId = await getTenantId();
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
     const supabase = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -93,7 +99,8 @@ export async function updateTag(tagId: string, name: string, color: string) {
     const { error } = await supabase
         .from('tags')
         .update({ name, color })
-        .eq('id', tagId);
+        .eq('id', tagId)
+        .eq('tenant_id', tenantId);
 
     if (error) return { success: false, error: error.message };
 
@@ -1607,7 +1614,8 @@ export async function updateTask(taskId: string, description: string, dueDate: s
                 description: description,
                 due_date: dueDate
             })
-            .eq("id", taskId);
+            .eq("id", taskId)
+            .eq("tenant_id", tenantId); // antes editava tarefa de qualquer conta
 
         if (error) throw error;
 
@@ -1730,6 +1738,12 @@ async function uploadQuickReplyMedia(supabase: any, tenantId: string, file: File
 }
 
 export async function deleteQuickReply(id: string) {
+    let tenantId: string;
+    try {
+        tenantId = await getTenantId();
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
     const supabase = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1738,7 +1752,8 @@ export async function deleteQuickReply(id: string) {
     const { error } = await supabase
         .from('quick_replies')
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .eq('tenant_id', tenantId);
 
     if (error) return { success: false, error: error.message };
 
@@ -1748,6 +1763,12 @@ export async function deleteQuickReply(id: string) {
 }
 
 export async function renameQuickReplyCategory(oldName: string, newName: string) {
+    let tenantId: string;
+    try {
+        tenantId = await getTenantId();
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
     const supabase = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1756,7 +1777,8 @@ export async function renameQuickReplyCategory(oldName: string, newName: string)
     const { error } = await supabase
         .from('quick_replies')
         .update({ category: newName })
-        .eq('category', oldName);
+        .eq('category', oldName)
+        .eq('tenant_id', tenantId); // antes renomeava a categoria em TODAS as contas
 
     if (error) return { success: false, error: error.message };
 
@@ -2113,6 +2135,12 @@ export async function createTag(name: string, color: string) {
 }
 
 export async function deleteTag(tagId: string) {
+    let tenantId: string;
+    try {
+        tenantId = await getTenantId();
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
     const supabase = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2121,7 +2149,8 @@ export async function deleteTag(tagId: string) {
     const { error } = await supabase
         .from('tags')
         .delete()
-        .eq('id', tagId);
+        .eq('id', tagId)
+        .eq('tenant_id', tenantId);
 
     if (error) return { success: false, error: error.message };
 

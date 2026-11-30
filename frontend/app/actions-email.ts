@@ -1006,7 +1006,8 @@ export async function getEmailsByEntity(entityType: 'lead' | 'contact' | 'opport
 // EMAIL LOGS
 // ============================================================
 
-export async function createEmailLog(
+// Uso interno (nao exportada): exportada virava endereco publico sem login.
+async function createEmailLog(
     tenantId: string,
     accountId: string | null,
     messageId: string | null,

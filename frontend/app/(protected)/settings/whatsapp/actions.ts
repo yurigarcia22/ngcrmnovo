@@ -546,6 +546,14 @@ export async function setInstancePurpose(
 
 export async function refreshInstanceStatus(instanceName: string) {
     try {
+        // So numero da propria conta (antes qualquer um consultava e mudava o status de qualquer numero).
+        const tenantId = await getTenantId();
+        const { data: own } = await createClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!
+        ).from("whatsapp_instances").select("id").eq("instance_name", instanceName).eq("tenant_id", tenantId).maybeSingle();
+        if (!own) return { success: false, status: 'disconnected' };
+
         const evolutionUrl = process.env.EVOLUTION_API_URL;
         const evolutionToken = process.env.EVOLUTION_API_TOKEN;
 
@@ -608,7 +616,8 @@ export async function refreshInstanceStatus(instanceName: string) {
         await supabaseAdmin
             .from("whatsapp_instances")
             .update(updateData)
-            .eq("instance_name", instanceName);
+            .eq("instance_name", instanceName)
+            .eq("tenant_id", tenantId);
 
         revalidatePath('/settings/whatsapp');
         return { success: true, status, phoneNumber, profilePicUrl };
