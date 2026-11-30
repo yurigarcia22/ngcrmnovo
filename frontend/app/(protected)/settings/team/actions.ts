@@ -48,6 +48,14 @@ export async function inviteMember(formData: FormData) {
 
         if (!emailToInvite) throw new Error("Email é obrigatório");
 
+        // Permissoes escolhidas na propria janela de convite (null = acesso total).
+        const access = parseAccess(formData.get('access'));
+        const restringe = !!access && (!!access.pipelines?.length || !!access.areas);
+        if (restringe) {
+            const me = await getCurrentProfile();
+            if (!me || me.role !== "admin") throw new Error("Apenas administradores convidam com permissões.");
+        }
+
         // Supabase Admin para convidar usuário (Service Role)
         const supabaseAdmin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -108,6 +116,20 @@ export async function inviteMember(formData: FormData) {
                 throw new Error('Este usuário já está cadastrado no sistema.');
             }
             throw error;
+        }
+
+        // Grava as permissoes antes de a pessoa conseguir entrar (ela so entra depois de
+        // abrir o e-mail e criar a senha). Se falhar, desfaz o convite: nao sobra conta
+        // com acesso total por engano.
+        if (restringe && data?.user?.id) {
+            try {
+                await applyMemberAccess(supabaseAdmin, tenantId, data.user.id, access!);
+            } catch (accErr: any) {
+                await supabaseAdmin.from("profiles").delete().eq("id", data.user.id);
+                await supabaseAdmin.auth.admin.deleteUser(data.user.id);
+                await supabaseAdmin.from("team_invites").delete().eq("id", inviteRecord.id);
+                throw new Error("Não consegui aplicar as permissões, o convite foi cancelado: " + accErr.message);
+            }
         }
 
         console.log("INVITE Success:", data);
@@ -288,14 +310,68 @@ export async function getAccessOptions() {
     }
 }
 
+type AccessInput = { areas: string[] | null; pipelines: number[] | null };
+
 /**
- * Permissoes de uma pessoa: AREAS que ela ve e FUNIS que ela ve.
+ * Grava as permissoes de uma pessoa (uso interno: janela de Permissoes e convite).
  *  - areas null = todas as areas da empresa; pipelines null = todos os funis.
  *  - funis escolhidos = so a area Leads (as outras mostram dados de todos os funis).
- * Grava no app_metadata do login (so a chave de servico grava) e desconecta a pessoa,
- * pra ela entrar de novo ja com as permissoes novas. Vale em menu, rotas, servidor e banco.
+ * Vai pro app_metadata do login (so a chave de servico grava) e pro perfil (pra tela).
  */
-export async function setMemberAccess(userId: string, input: { areas: string[] | null; pipelines: number[] | null }) {
+async function applyMemberAccess(admin: any, tenantId: string, userId: string, input: AccessInput) {
+    let pipelines: number[] | null = null;
+    if (input.pipelines && input.pipelines.length > 0) {
+        const { data: pipes } = await admin
+            .from("pipelines").select("id")
+            .eq("tenant_id", tenantId).eq("kind", "deals")
+            .in("id", input.pipelines.map(Number));
+        const ids: number[] = (pipes ?? []).map((p: any) => Number(p.id));
+        if (ids.length === 0) throw new Error("Escolha pelo menos um funil de vendas desta empresa.");
+        pipelines = ids;
+    }
+
+    const known = new Set<string>(AREAS.map((a) => a.key));
+    let areas: string[] | null = null;
+    if (pipelines) {
+        areas = ["leads"];
+    } else if (input.areas) {
+        areas = [...new Set(input.areas.filter((a) => known.has(a)))];
+        if (areas.length === 0) throw new Error("Escolha pelo menos uma área.");
+    }
+
+    const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
+        app_metadata: { allowed_pipelines: pipelines, allowed_areas: areas },
+    });
+    if (authErr) throw authErr;
+
+    const { error: profErr } = await admin
+        .from("profiles")
+        .update(pipelines
+            ? { allowed_pipeline_ids: pipelines, allowed_areas: areas, role: "vendedor" } // restrito a funil nunca fica admin
+            : { allowed_pipeline_ids: null, allowed_areas: areas })
+        .eq("id", userId);
+    if (profErr) throw profErr;
+}
+
+/** Le e confere as permissoes que vieram do formulario de convite ("access" em JSON). */
+function parseAccess(raw: FormDataEntryValue | null): AccessInput | null {
+    if (!raw) return null;
+    try {
+        const v = JSON.parse(String(raw));
+        const areas = Array.isArray(v?.areas) ? v.areas.map(String) : null;
+        const pipelines = Array.isArray(v?.pipelines) ? v.pipelines.map(Number).filter((n: number) => Number.isInteger(n) && n > 0) : null;
+        return { areas, pipelines };
+    } catch {
+        throw new Error("Permissões do convite inválidas.");
+    }
+}
+
+/**
+ * Permissoes de uma pessoa ja cadastrada (janela "Permissoes" da Equipe).
+ * Grava e desconecta a pessoa, pra ela entrar de novo ja com as permissoes novas.
+ * Vale em menu, rotas, servidor e banco.
+ */
+export async function setMemberAccess(userId: string, input: AccessInput) {
     try {
         const me = await getCurrentProfile();
         if (!me) throw new Error("Não autenticado.");
@@ -306,37 +382,7 @@ export async function setMemberAccess(userId: string, input: { areas: string[] |
         const { data: target } = await admin.from("profiles").select("id, tenant_id").eq("id", userId).maybeSingle();
         if (!target || target.tenant_id !== me.tenantId) throw new Error("Usuário não encontrado nesta empresa.");
 
-        let pipelines: number[] | null = null;
-        if (input.pipelines && input.pipelines.length > 0) {
-            const { data: pipes } = await admin
-                .from("pipelines").select("id")
-                .eq("tenant_id", me.tenantId).eq("kind", "deals")
-                .in("id", input.pipelines.map(Number));
-            pipelines = (pipes ?? []).map((p: any) => Number(p.id));
-            if (pipelines.length === 0) throw new Error("Escolha pelo menos um funil de vendas desta empresa.");
-        }
-
-        const known = new Set<string>(AREAS.map((a) => a.key));
-        let areas: string[] | null = null;
-        if (pipelines) {
-            areas = ["leads"];
-        } else if (input.areas) {
-            areas = [...new Set(input.areas.filter((a) => known.has(a)))];
-            if (areas.length === 0) throw new Error("Escolha pelo menos uma área.");
-        }
-
-        const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
-            app_metadata: { allowed_pipelines: pipelines, allowed_areas: areas },
-        });
-        if (authErr) throw authErr;
-
-        const { error: profErr } = await admin
-            .from("profiles")
-            .update(pipelines
-                ? { allowed_pipeline_ids: pipelines, allowed_areas: areas, role: "vendedor" } // restrito a funil nunca fica admin
-                : { allowed_pipeline_ids: null, allowed_areas: areas })
-            .eq("id", userId);
-        if (profErr) throw profErr;
+        await applyMemberAccess(admin, me.tenantId, userId, input);
 
         // Desconecta: o proximo login ja vem com as permissoes novas em todas as camadas.
         const { error: revErr } = await admin.rpc("admin_revoke_user_sessions", { p_user: userId });

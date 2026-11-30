@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { getMembers, inviteMember, revokeInvite, removeMember, updateMemberRole, getAccessOptions } from "./actions";
-import { PermissionsModal, accessSummary } from "./PermissionsModal";
+import { PermissionsModal, PermissionsPicker, accessSummary, pickerFromMember, pickerToAccess, type PickerState } from "./PermissionsModal";
 import { User, Plus, Mail, Shield, Clock, CheckCircle, Trash2, Users, Lock, ShieldCheck } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { toast } from "@/lib/toast";
@@ -21,6 +21,8 @@ export default function TeamPage() {
     const [areaOpts, setAreaOpts] = useState<{ key: string; label: string; hint: string }[]>([]);
     const [pipeOpts, setPipeOpts] = useState<{ id: number; name: string }[]>([]);
     const [permMember, setPermMember] = useState<any>(null);
+    // Permissoes escolhidas na propria janela de convite (padrao: acesso total).
+    const [inviteAccess, setInviteAccess] = useState<PickerState>({ pipeMode: "todos", pipes: [], areas: [] });
 
     const supabase = createClient();
     const confirm = useConfirm();
@@ -61,9 +63,13 @@ export default function TeamPage() {
         e.preventDefault();
         if (!inviteEmail) return;
 
+        const acc = pickerToAccess(inviteAccess, areaOpts);
+        if (!acc.ok) { toast.error(acc.error); return; }
+
         setInviteLoading(true);
         const formData = new FormData();
         formData.append('email', inviteEmail);
+        formData.append('access', JSON.stringify(acc.access));
         const res = await inviteMember(formData);
         setInviteLoading(false);
 
@@ -132,7 +138,7 @@ export default function TeamPage() {
                 ]}
                 actions={
                     <button
-                        onClick={() => setIsInviteModalOpen(true)}
+                        onClick={() => { setInviteAccess(pickerFromMember(null, areaOpts)); setIsInviteModalOpen(true); }}
                         className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
                     >
                         <Plus size={20} />
@@ -272,7 +278,7 @@ export default function TeamPage() {
                             aria-modal="true"
                             aria-label="Convidar membro"
                             onClick={(e) => e.stopPropagation()}
-                            className="bg-white p-6 rounded-xl w-full max-w-md border border-slate-200 shadow-2xl"
+                            className="bg-white p-6 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto border border-slate-200 shadow-2xl"
                         >
                             <h2 className="text-xl font-bold mb-4 text-slate-800">Convidar Membro</h2>
                             <form onSubmit={handleInvite}>
@@ -288,6 +294,11 @@ export default function TeamPage() {
                                         placeholder="exemplo@email.com"
                                         required
                                     />
+                                </div>
+                                <div className="mb-5 rounded-xl border border-slate-200 p-4">
+                                    <p className="text-sm font-semibold text-slate-800 mb-0.5">O que essa pessoa vai ver</p>
+                                    <p className="text-xs text-slate-500 mb-4">Já entra com essas permissões. Dá pra mudar depois em Permissões.</p>
+                                    <PermissionsPicker value={inviteAccess} onChange={setInviteAccess} areaOpts={areaOpts} pipeOpts={pipeOpts} />
                                 </div>
                                 <div className="flex justify-end gap-3">
                                     <button
