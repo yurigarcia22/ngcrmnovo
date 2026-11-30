@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { getEmailSent, getEmailAccounts, deleteEmailMessage } from '@/app/actions-email';
 import { EmailComposer } from '@/components/email/EmailComposer';
 import { EmailSubNav } from '../accounts/page';
+import { emailBodyDoc, emailDate } from '@/lib/email-body-doc';
 import { Loader2, Search, ArrowUpRight, Clock, Mail, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -59,20 +60,14 @@ export default function EmailSentPage() {
 
     // Sort newest first
     const sortedMessages = [...messages].sort((a, b) =>
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        new Date(emailDate(b)).getTime() - new Date(emailDate(a)).getTime()
     );
-
-    // Render email body inside a sandboxed iframe (no scripts / no same-origin) to neutralize XSS.
-    const emailBodyDoc = (msg: any) => {
-        const inner = msg?.body_html || msg?.body_text || '<em style="color:#94a3b8">Sem conteúdo</em>';
-        return `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>body{margin:0;padding:0;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.6;color:#334155;word-break:break-word}img{max-width:100%;height:auto}a{color:#4f46e5}</style></head><body>${inner}</body></html>`;
-    };
 
     return (
         <div className="flex flex-col h-screen bg-slate-50">
             <EmailSubNav />
 
-            <div className="flex-1 flex flex-col min-h-0 px-8 py-6 max-w-6xl mx-auto w-full">
+            <div className="flex-1 flex flex-col min-h-0 px-4 md:px-8 py-6 max-w-[1440px] mx-auto w-full">
                 <div className="flex items-center justify-between mb-6 shrink-0">
                     <div>
                         <h1 className="text-2xl font-bold text-slate-800">Enviados</h1>
@@ -98,7 +93,7 @@ export default function EmailSentPage() {
                 </div>
 
                 <div className="flex-1 flex flex-col md:flex-row min-h-0 gap-4">
-                    <div className={`${selectedMessage ? 'md:w-2/5 hidden md:flex' : 'w-full flex'} flex-col min-h-0 bg-white rounded-xl border border-slate-200 overflow-hidden`}>
+                    <div className={`${selectedMessage ? 'md:w-[36%] lg:w-[32%] md:shrink-0 hidden md:flex' : 'w-full flex'} flex-col min-h-0 bg-white rounded-xl border border-slate-200 overflow-hidden`}>
                         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
                             {loading ? (
                                 <div className="flex items-center justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-slate-300" /></div>
@@ -129,7 +124,7 @@ export default function EmailSentPage() {
                                             <p className="text-sm text-slate-700 font-medium truncate">{msg.subject || '(Sem assunto)'}</p>
                                             <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
                                                 <Clock className="w-3 h-3" />
-                                                {new Date(msg.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                                                {new Date(emailDate(msg)).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                                             </div>
                                         </button>
                                         <button
@@ -147,7 +142,7 @@ export default function EmailSentPage() {
                     </div>
 
                     {selectedMessage && (
-                        <div className="w-full md:w-3/5 bg-white rounded-xl border border-slate-200 flex flex-col min-h-0 overflow-hidden animate-in slide-in-from-right-4 duration-200 ease-out">
+                        <div className="w-full md:flex-1 md:min-w-0 bg-white rounded-xl border border-slate-200 flex flex-col min-h-0 overflow-hidden animate-in slide-in-from-right-4 duration-200 ease-out">
                             <div className="px-6 py-4 border-b border-slate-100 shrink-0">
                                 <div className="flex items-center justify-between mb-2">
                                     <h2 className="text-lg font-bold text-slate-800">{selectedMessage.subject || '(Sem assunto)'}</h2>
@@ -165,15 +160,16 @@ export default function EmailSentPage() {
                                 </div>
                                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
                                     <span><strong className="text-slate-700">Para:</strong> {Array.isArray(selectedMessage.to_emails) ? selectedMessage.to_emails.join(', ') : selectedMessage.to_emails}</span>
-                                    <span>{new Date(selectedMessage.created_at).toLocaleString('pt-BR')}</span>
+                                    <span>{new Date(emailDate(selectedMessage)).toLocaleString('pt-BR')}</span>
                                 </div>
                             </div>
-                            <div className="flex-1 overflow-y-auto">
+                            <div className="flex-1 min-h-0">
                                 <iframe
+                                    key={selectedMessage.id}
                                     title="Conteúdo do e-mail"
                                     sandbox=""
                                     srcDoc={emailBodyDoc(selectedMessage)}
-                                    className="w-full h-full border-0"
+                                    className="w-full h-full border-0 block"
                                 />
                             </div>
                         </div>

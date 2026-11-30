@@ -763,6 +763,7 @@ export async function syncEmailInbox(accountId?: string) {
                     for await (const msg of client.fetch(range, {
                         envelope: true,
                         uid: true,
+                        flags: true,
                     })) {
                         messages.push(msg);
                     }
@@ -773,16 +774,26 @@ export async function syncEmailInbox(accountId?: string) {
                     for (const msg of messages) {
                         try {
                             const messageId = msg.envelope?.messageId || `imap-${account.id}-${msg.uid}`;
+                            // Lido no Zoho (flag \Seen) vale como lido no CRM.
+                            const seenNoZoho = msg.flags instanceof Set ? msg.flags.has('\\Seen') : false;
 
                             // Check if already exists before downloading source
                             const { data: existing } = await supabase
                                 .from("email_messages")
-                                .select("id")
+                                .select("id, read_at")
                                 .eq("tenant_id", tenantId)
                                 .eq("external_message_id", messageId)
                                 .maybeSingle();
 
-                            if (existing) continue;
+                            if (existing) {
+                                if (seenNoZoho && !existing.read_at) {
+                                    await supabase.from("email_messages")
+                                        .update({ read_at: new Date().toISOString() })
+                                        .eq("id", existing.id)
+                                        .eq("tenant_id", tenantId);
+                                }
+                                continue;
+                            }
 
                             // Download full source using UID instead of sequence number
                             let source;
@@ -830,6 +841,7 @@ export async function syncEmailInbox(accountId?: string) {
                                 has_attachments: (parsed.attachments?.length || 0) > 0,
                                 received_at: parsed.date?.toISOString() || new Date().toISOString(),
                                 in_reply_to: parsed.inReplyTo || null,
+                                read_at: seenNoZoho ? new Date().toISOString() : null,
                             });
 
                             totalNew++;
@@ -870,7 +882,7 @@ export async function syncEmailInbox(accountId?: string) {
     }
 }
 
-export async function getEmailInbox(filters?: { account_id?: string; search?: string; page?: number; limit?: number }) {
+export async function getEmailInbox(filters?: { account_id?: string; search?: string; page?: number; limit?: number; unread?: boolean }) {
     try {
         const tenantId = await getEmailTenantId();
         const supabase = getAdminClient();
@@ -883,9 +895,12 @@ export async function getEmailInbox(filters?: { account_id?: string; search?: st
             .eq("tenant_id", tenantId)
             .eq("direction", "inbound")
             .is("deleted_at", null)
+            // Data em que o e-mail chegou, nao a hora em que o CRM sincronizou.
+            .order("received_at", { ascending: false, nullsFirst: false })
             .order("created_at", { ascending: false })
             .range(offset, offset + limit - 1);
 
+        if (filters?.unread) query = query.is("read_at", null);
         if (filters?.account_id) query = query.eq("account_id", filters.account_id);
         if (filters?.search) query = query.or(`subject.ilike.%${filters.search}%,from_email.ilike.%${filters.search}%`);
 
@@ -942,6 +957,110 @@ export async function deleteEmailMessage(id: string) {
     } catch (error: any) {
         console.error("deleteEmailMessage Error:", error);
         return { success: false, error: error.message };
+    }
+}
+
+/** Quantos e-mails recebidos ainda nao foram lidos (pra aba "Nao lidos"). */
+export async function getEmailUnreadCount(accountId?: string) {
+    try {
+        const tenantId = await getEmailTenantId();
+        const supabase = getAdminClient();
+        let query = supabase
+            .from("email_messages")
+            .select("id", { count: "exact", head: true })
+            .eq("tenant_id", tenantId)
+            .eq("direction", "inbound")
+            .is("read_at", null)
+            .is("deleted_at", null);
+        if (accountId) query = query.eq("account_id", accountId);
+        const { count, error } = await query;
+        if (error) throw error;
+        return { success: true, count: count || 0 };
+    } catch (error: any) {
+        console.error("getEmailUnreadCount Error:", error);
+        return { success: false, count: 0, error: error.message };
+    }
+}
+
+/**
+ * Marca um e-mail recebido como lido (ou nao lido) no CRM e, em segundo plano,
+ * no Zoho tambem (flag \Seen pelo IMAP), pra os dois lados baterem.
+ */
+export async function markEmailRead(id: string, read: boolean) {
+    try {
+        const tenantId = await getEmailTenantId();
+        const supabase = getAdminClient();
+
+        const { data: msg, error } = await supabase
+            .from("email_messages")
+            .update({ read_at: read ? new Date().toISOString() : null })
+            .eq("id", id)
+            .eq("tenant_id", tenantId)
+            .eq("direction", "inbound")
+            .select("id, account_id, external_message_id")
+            .maybeSingle();
+
+        if (error) throw error;
+        if (!msg) return { success: false, error: "E-mail não encontrado." };
+
+        // Sem esperar: o IMAP leva 1-3 s e a tela nao precisa disso. A fila garante
+        // que "lido" e "nao lido" clicados em seguida cheguem ao Zoho na mesma ordem.
+        imapSeenQueue = imapSeenQueue
+            .then(() => setImapSeen(tenantId, msg.account_id, msg.external_message_id, read))
+            .catch((e) => console.error("setImapSeen Error:", e?.message || e));
+
+        return { success: true };
+    } catch (error: any) {
+        console.error("markEmailRead Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
+let imapSeenQueue: Promise<void> = Promise.resolve();
+
+async function setImapSeen(tenantId: string, accountId: string, externalId: string | null, seen: boolean) {
+    if (!externalId) return;
+    const supabase = getAdminClient();
+    const { data: account } = await supabase
+        .from("email_accounts")
+        .select("id, imap_host, imap_port, imap_secure, username, encrypted_password")
+        .eq("id", accountId)
+        .eq("tenant_id", tenantId)
+        .maybeSingle();
+    if (!account?.imap_host || !account.imap_port || !account.encrypted_password) return;
+
+    const client = new ImapFlow({
+        host: account.imap_host,
+        port: account.imap_port,
+        secure: account.imap_secure,
+        auth: { user: account.username, pass: decrypt(account.encrypted_password) },
+        logger: false,
+        clientInfo: { name: 'CRM-NG', version: '1.0.0' },
+        connectionTimeout: 20000,
+    } as any);
+
+    try {
+        await client.connect();
+        const lock = await client.getMailboxLock('INBOX');
+        try {
+            // Mensagem sem Message-ID foi salva como imap-<conta>-<uid>.
+            const prefix = `imap-${account.id}-`;
+            let uids: number[] = [];
+            if (externalId.startsWith(prefix)) {
+                const uid = Number(externalId.slice(prefix.length));
+                if (Number.isFinite(uid)) uids = [uid];
+            } else {
+                const found = await client.search({ header: { 'message-id': externalId } }, { uid: true });
+                uids = Array.isArray(found) ? found : [];
+            }
+            if (!uids.length) return;
+            if (seen) await client.messageFlagsAdd(uids, ['\\Seen'], { uid: true });
+            else await client.messageFlagsRemove(uids, ['\\Seen'], { uid: true });
+        } finally {
+            lock.release();
+        }
+    } finally {
+        try { await client.logout(); } catch { }
     }
 }
 
