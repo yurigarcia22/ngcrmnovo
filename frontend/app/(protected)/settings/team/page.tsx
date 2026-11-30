@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getMembers, inviteMember, revokeInvite, removeMember, updateMemberRole, getAccessOptions } from "./actions";
+import { getMembers, inviteMember, revokeInvite, removeMember, updateMemberRole, getAccessOptions, createMemberWithPassword, resetMemberPassword } from "./actions";
+import { CredentialsModal, type Credentials } from "./CredentialsModal";
 import { PermissionsModal, PermissionsPicker, accessSummary, pickerFromMember, pickerToAccess, type PickerState } from "./PermissionsModal";
-import { User, Plus, Mail, Shield, Clock, CheckCircle, Trash2, Users, Lock, ShieldCheck } from "lucide-react";
+import { User, Plus, Mail, Shield, Clock, CheckCircle, Trash2, Users, Lock, ShieldCheck, KeyRound } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { toast } from "@/lib/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -23,6 +24,10 @@ export default function TeamPage() {
     const [permMember, setPermMember] = useState<any>(null);
     // Permissoes escolhidas na propria janela de convite (padrao: acesso total).
     const [inviteAccess, setInviteAccess] = useState<PickerState>({ pipeMode: "todos", pipes: [], areas: [] });
+    // Criar com senha (padrao; o e-mail do servidor de login ainda nao esta configurado) ou convite por e-mail.
+    const [inviteMode, setInviteMode] = useState<"senha" | "email">("senha");
+    const [inviteName, setInviteName] = useState("");
+    const [cred, setCred] = useState<Credentials | null>(null);
 
     const supabase = createClient();
     const confirm = useConfirm();
@@ -70,6 +75,23 @@ export default function TeamPage() {
         const formData = new FormData();
         formData.append('email', inviteEmail);
         formData.append('access', JSON.stringify(acc.access));
+
+        if (inviteMode === "senha") {
+            formData.append('name', inviteName);
+            const r: any = await createMemberWithPassword(formData);
+            setInviteLoading(false);
+            if (r.success) {
+                setInviteEmail("");
+                setInviteName("");
+                setIsInviteModalOpen(false);
+                fetchData();
+                setCred({ email: r.email, senha: r.senha, nome: r.nome });
+            } else {
+                toast.error("Erro ao criar acesso", r.error);
+            }
+            return;
+        }
+
         const res = await inviteMember(formData);
         setInviteLoading(false);
 
@@ -117,6 +139,20 @@ export default function TeamPage() {
         }
     }
 
+    async function handleResetPassword(member: any) {
+        const nome = member.full_name || "esta pessoa";
+        const ok = await confirm({
+            title: `Gerar senha nova pra ${nome}?`,
+            description: "A senha atual deixa de funcionar e a pessoa é desconectada. Você vai ver a senha nova pra mandar pra ela.",
+            tone: "warning",
+            confirmText: "Gerar senha nova",
+        });
+        if (!ok) return;
+        const r: any = await resetMemberPassword(member.id);
+        if (r.success) setCred({ email: r.email, senha: r.senha, nome: r.nome, novaSenha: true });
+        else toast.error("Erro ao gerar senha", r.error);
+    }
+
     async function handleRoleUpdate(userId: string, newRole: 'admin' | 'vendedor') {
         const res = await updateMemberRole(userId, newRole);
         if (res.success) {
@@ -138,11 +174,11 @@ export default function TeamPage() {
                 ]}
                 actions={
                     <button
-                        onClick={() => { setInviteAccess(pickerFromMember(null, areaOpts)); setIsInviteModalOpen(true); }}
+                        onClick={() => { setInviteAccess(pickerFromMember(null, areaOpts)); setInviteMode("senha"); setIsInviteModalOpen(true); }}
                         className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
                     >
                         <Plus size={20} />
-                        Convidar Vendedor
+                        Adicionar pessoa
                     </button>
                 }
             />
@@ -209,6 +245,16 @@ export default function TeamPage() {
                                         <option value="admin">Admin</option>
                                     </select>
 
+                                    {currentUser?.id !== member.id && (
+                                        <button
+                                            onClick={() => handleResetPassword(member)}
+                                            className="text-slate-500 hover:text-blue-600 transition-colors p-2.5"
+                                            aria-label={`Gerar senha nova pra ${member.full_name || member.email}`}
+                                            title="Gerar senha nova"
+                                        >
+                                            <KeyRound size={18} />
+                                        </button>
+                                    )}
                                     {currentUser?.id !== member.id && (
                                         <button
                                             onClick={() => handleRemoveMember(member.id)}
@@ -280,10 +326,33 @@ export default function TeamPage() {
                             onClick={(e) => e.stopPropagation()}
                             className="bg-white p-6 rounded-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto border border-slate-200 shadow-2xl"
                         >
-                            <h2 className="text-xl font-bold mb-4 text-slate-800">Convidar Membro</h2>
+                            <h2 className="text-xl font-bold mb-4 text-slate-800">Adicionar pessoa</h2>
                             <form onSubmit={handleInvite}>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+                                    <label className={`flex items-start gap-2 rounded-lg border p-3 cursor-pointer ${inviteMode === "senha" ? "border-blue-400 bg-blue-50" : "border-slate-200"}`}>
+                                        <input type="radio" className="mt-0.5" checked={inviteMode === "senha"} onChange={() => setInviteMode("senha")} />
+                                        <span className="text-sm"><b>Criar acesso com senha</b><span className="block text-xs text-slate-500">O CRM gera a senha e você manda pelo WhatsApp.</span></span>
+                                    </label>
+                                    <label className={`flex items-start gap-2 rounded-lg border p-3 cursor-pointer ${inviteMode === "email" ? "border-blue-400 bg-blue-50" : "border-slate-200"}`}>
+                                        <input type="radio" className="mt-0.5" checked={inviteMode === "email"} onChange={() => setInviteMode("email")} />
+                                        <span className="text-sm"><b>Mandar convite por e-mail</b><span className="block text-xs text-slate-500">Só funciona com o e-mail de envio configurado no servidor.</span></span>
+                                    </label>
+                                </div>
+                                {inviteMode === "senha" && (
+                                    <div className="mb-4">
+                                        <label htmlFor="invite-name" className="block text-sm text-slate-700 mb-1">Nome</label>
+                                        <input
+                                            id="invite-name"
+                                            value={inviteName}
+                                            onChange={(e) => setInviteName(e.target.value)}
+                                            className="w-full bg-slate-50 border border-slate-300 rounded-lg p-3 text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                                            placeholder="Nome da pessoa"
+                                            required
+                                        />
+                                    </div>
+                                )}
                                 <div className="mb-4">
-                                    <label htmlFor="invite-email" className="block text-sm text-slate-700 mb-1">E-mail do Vendedor</label>
+                                    <label htmlFor="invite-email" className="block text-sm text-slate-700 mb-1">E-mail</label>
                                     <input
                                         id="invite-email"
                                         type="email"
@@ -313,7 +382,7 @@ export default function TeamPage() {
                                         disabled={inviteLoading}
                                         className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-2"
                                     >
-                                        {inviteLoading ? "Enviando..." : "Enviar Convite"}
+                                        {inviteLoading ? (inviteMode === "senha" ? "Criando..." : "Enviando...") : (inviteMode === "senha" ? "Criar acesso" : "Enviar convite")}
                                     </button>
                                 </div>
                             </form>
@@ -321,6 +390,7 @@ export default function TeamPage() {
                     </div>
                 )
             }
+            {cred && <CredentialsModal cred={cred} onClose={() => setCred(null)} />}
             {permMember && (
                 <PermissionsModal
                     member={permMember}

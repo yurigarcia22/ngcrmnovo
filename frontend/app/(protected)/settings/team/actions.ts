@@ -6,6 +6,7 @@ import { getTenantId, getCurrentProfile } from "@/app/actions";
 import { revalidatePath } from "next/cache";
 import { getTenantModules } from "@/lib/modules";
 import { AREAS } from "@/lib/access-core";
+import { randomInt } from "crypto";
 
 export async function getMembers() {
     try {
@@ -392,6 +393,102 @@ export async function setMemberAccess(userId: string, input: AccessInput) {
         return { success: true };
     } catch (error: any) {
         console.error("setMemberAccess Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
+// Senha forte e facil de ditar (sem 0/O, 1/l/I). Gerada no servidor com sorteio seguro.
+function gerarSenha(): string {
+    const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    let s = "";
+    for (let i = 0; i < 12; i++) s += alfabeto[randomInt(alfabeto.length)];
+    return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8)}`;
+}
+
+/**
+ * Cria o acesso de uma pessoa direto com senha (sem mandar e-mail), ja com as
+ * permissoes escolhidas. Devolve a senha UMA vez pra mostrar na tela; ela nao fica
+ * guardada em lugar nenhum alem do login.
+ */
+export async function createMemberWithPassword(formData: FormData) {
+    let createdId: string | null = null;
+    let email = "";
+    let tenantId = "";
+    const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+    try {
+        tenantId = await getTenantId({ area: "configuracoes" });
+        const me = await getCurrentProfile();
+        if (!me || me.role !== "admin") throw new Error("Apenas administradores criam acessos.");
+
+        email = formData.get("email")?.toString().toLowerCase().trim() ?? "";
+        const nome = formData.get("name")?.toString().trim() ?? "";
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("E-mail inválido.");
+        if (!nome) throw new Error("Informe o nome da pessoa.");
+        const access = parseAccess(formData.get("access"));
+
+        // O gatilho de cadastro so coloca a pessoa nesta empresa com um convite pendente.
+        await admin.from("team_invites").delete().eq("email", email).eq("tenant_id", tenantId);
+        const { error: invErr } = await admin.from("team_invites").insert({ email, tenant_id: tenantId, role: "vendedor", status: "pending" });
+        if (invErr) throw new Error("Erro ao preparar o acesso: " + invErr.message);
+
+        const senha = gerarSenha();
+        const { data, error } = await admin.auth.admin.createUser({
+            email,
+            password: senha,
+            email_confirm: true,
+            user_metadata: { tenant_id: tenantId, role: "vendedor", full_name: nome },
+        });
+        if (error || !data?.user) {
+            await admin.from("team_invites").delete().eq("email", email).eq("tenant_id", tenantId);
+            if (error?.message?.toLowerCase().includes("already") || (error as any)?.status === 422) {
+                throw new Error("Este e-mail já tem acesso ao CRM.");
+            }
+            throw new Error(error?.message ?? "Erro ao criar o acesso.");
+        }
+        createdId = data.user.id;
+
+        // Confere que caiu nesta empresa (nunca numa conta nova por engano).
+        const { data: prof } = await admin.from("profiles").select("tenant_id").eq("id", createdId).maybeSingle();
+        if (!prof || prof.tenant_id !== tenantId) throw new Error("O acesso não ficou nesta empresa.");
+
+        if (access && (access.pipelines?.length || access.areas)) {
+            await applyMemberAccess(admin, tenantId, createdId, access);
+        }
+        await admin.from("team_invites").delete().eq("email", email).eq("tenant_id", tenantId);
+
+        revalidatePath("/settings/team");
+        return { success: true, email, senha, nome };
+    } catch (error: any) {
+        // Desfaz tudo: nao sobra conta sem as permissoes certas.
+        if (createdId) {
+            await admin.from("profiles").delete().eq("id", createdId);
+            await admin.auth.admin.deleteUser(createdId);
+        }
+        if (email && tenantId) await admin.from("team_invites").delete().eq("email", email).eq("tenant_id", tenantId);
+        console.error("createMemberWithPassword Error:", error?.message);
+        return { success: false, error: error.message };
+    }
+}
+
+/** Gera uma senha nova pra uma pessoa da equipe e desconecta ela. Devolve a senha UMA vez. */
+export async function resetMemberPassword(userId: string) {
+    try {
+        const me = await getCurrentProfile();
+        if (!me || me.role !== "admin") throw new Error("Apenas administradores trocam senha de outra pessoa.");
+        if (userId === me.userId) throw new Error("Pra trocar a sua senha use Meu Perfil.");
+        const admin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+        const { data: target } = await admin.from("profiles").select("id, tenant_id, full_name").eq("id", userId).maybeSingle();
+        if (!target || target.tenant_id !== me.tenantId) throw new Error("Usuário não encontrado nesta empresa.");
+        const { data: u } = await admin.auth.admin.getUserById(userId);
+
+        const senha = gerarSenha();
+        const { error } = await admin.auth.admin.updateUserById(userId, { password: senha });
+        if (error) throw error;
+        const { error: revErr } = await admin.rpc("admin_revoke_user_sessions", { p_user: userId });
+        if (revErr) console.error("admin_revoke_user_sessions:", revErr.message);
+
+        return { success: true, email: u?.user?.email ?? "", senha, nome: target.full_name ?? "" };
+    } catch (error: any) {
         return { success: false, error: error.message };
     }
 }
