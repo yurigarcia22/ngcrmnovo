@@ -146,8 +146,10 @@ def pesquisar(contexto: dict, log=print) -> dict:
     TRABALHO.mkdir(parents=True, exist_ok=True)
     inicio = time.time()
     log(f"pesquisando {lead.get('nome_no_google')} ({cidade}/{uf}) com {MODELO}...")
+    # Sempre pela assinatura: sem chave de API no ambiente (a do Windows e da Forja).
+    ambiente = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     r = subprocess.run(cmd, input=entrada, capture_output=True, text=True, encoding="utf-8",
-                       timeout=1800, cwd=TRABALHO)
+                       timeout=1800, cwd=TRABALHO, env=ambiente)
     if r.returncode != 0:
         raise RuntimeError(f"claude saiu com {r.returncode}: {(r.stderr or r.stdout)[:500]}")
     saida = json.loads(r.stdout)

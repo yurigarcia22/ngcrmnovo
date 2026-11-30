@@ -79,6 +79,30 @@ def hermes_send(texto: str):
         raise RuntimeError(f"hermes send falhou: {(r.stderr or r.stdout).strip()[-400:]}")
 
 
+def enviar_pdf(pdf: Path, legenda: str):
+    """Manda o PDF direto pela API do Telegram, com o token do perfil do bot.
+    O `hermes send MEDIA:` desiste antes do upload de ~2 MB acabar, acusa erro e o
+    arquivo chega mesmo assim (e repetido em cada nova tentativa)."""
+    import urllib.request
+    import uuid
+    env = HERMES.parent.parent / "profiles" / PERFIL / ".env"
+    token = next((l.split("=", 1)[1].strip() for l in env.read_text(encoding="utf-8").splitlines()
+                  if l.startswith("TELEGRAM_BOT_TOKEN=")), "")
+    if not token:
+        raise RuntimeError(f"sem TELEGRAM_BOT_TOKEN em {env}")
+    chat = DESTINO.split(":", 1)[1]
+    b = uuid.uuid4().hex
+    partes = [f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode(),
+              f'--{b}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{legenda[:1000]}\r\n'.encode(),
+              f'--{b}\r\nContent-Disposition: form-data; name="document"; filename="{pdf.name}"\r\n'
+              f'Content-Type: application/pdf\r\n\r\n'.encode(), pdf.read_bytes(), f"\r\n--{b}--\r\n".encode()]
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendDocument", data=b"".join(partes),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        if not json.loads(r.read()).get("ok"):
+            raise RuntimeError("Telegram recusou o PDF")
+
+
 def mensagem_revisao(dados: dict, meta: dict, rel: dict) -> str:
     p = dados["prospect"]
     linhas = [f"📄 Mapa da {p['empresa']} ({p['cidade']}/{p['uf']})"]
@@ -112,7 +136,7 @@ def renderizar(lead_id: str, pasta: Path, dados: dict, meta: dict, enviar: bool)
     gravar_indice(ind)
     if enviar:
         hermes_send(mensagem_revisao(dados, meta, rel))
-        hermes_send(f"MEDIA:{pdf}")
+        enviar_pdf(pdf, f"Mapa da {p['empresa']} para revisar")
         log("PDF enviado no Telegram pra revisão")
     return {"lead_id": lead_id, "pdf": str(pdf), "ok": rel["ok"], "estouros": rel["estouros"],
             "lacunas": dados.get("lacunas", [])}
