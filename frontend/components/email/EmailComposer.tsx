@@ -454,9 +454,19 @@ export function EmailComposer({
                                 <p className="text-[11px] font-semibold text-slate-500 mb-1">Assinatura (entra sozinha no final)</p>
                                 <iframe
                                     title="Assinatura"
-                                    sandbox=""
-                                    srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:6px 8px;zoom:.6;font-family:Arial,sans-serif}img{max-width:100%;height:auto}</style></head><body>${conta.signature_html}</body></html>`}
-                                    className="w-full h-[96px] rounded-md border border-slate-100 bg-white"
+                                    // Sem allow-scripts: nada da assinatura roda. O same-origin so deixa medir a altura.
+                                    sandbox="allow-same-origin"
+                                    scrolling="no"
+                                    onLoad={e => {
+                                        const f = e.currentTarget;
+                                        try {
+                                            const corpo = f.contentDocument?.body;
+                                            const h = corpo ? Math.ceil(corpo.getBoundingClientRect().bottom + 6) : 0;
+                                            if (h > 20) f.style.height = `${Math.min(h, 260)}px`;
+                                        } catch { /* fica na altura padrao */ }
+                                    }}
+                                    srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>html,body{overflow:hidden}body{margin:6px 8px;zoom:.6;font-family:Arial,sans-serif}img{max-width:100%;height:auto}</style></head><body>${conta.signature_html}</body></html>`}
+                                    className="w-full h-[130px] rounded-md border border-slate-100 bg-white"
                                 />
                             </div>
                         )}
