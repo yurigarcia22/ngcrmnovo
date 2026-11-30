@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
+import { restrictedPipelinesOf } from "@/lib/access-core";
 
 // Helper para pegar o Tenant ID
 async function getTenantId() {
@@ -27,6 +28,7 @@ async function getTenantId() {
 
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Usuário não autenticado.");
+    if (restrictedPipelinesOf(user)) throw new Error("Acesso restrito.");
 
     // Usando adminClient para pegar tenant_id de forma segura
     const adminClient = createClient(

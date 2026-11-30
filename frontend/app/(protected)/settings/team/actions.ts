@@ -2,7 +2,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { createClient as createServerClient } from "@/utils/supabase/server";
-import { getTenantId } from "@/app/actions";
+import { getTenantId, getCurrentProfile } from "@/app/actions";
 import { revalidatePath } from "next/cache";
 
 export async function getMembers() {
@@ -262,6 +262,58 @@ export async function updateMemberRole(userId: string, newRole: 'admin' | 'vende
 
     } catch (error: any) {
         console.error("updateMemberRole Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
+/**
+ * Acesso por funil (parceiro). pipelineIds = funis que a pessoa pode ver; null = acesso total.
+ * Quem tem restricao so ve a aba Leads com esses funis (regras do banco, actions e rotas).
+ * A marca vai no app_metadata do login (so a chave de servico grava) e vale no proximo
+ * login da pessoa ou em ate 1 hora, quando o token dela renova.
+ */
+export async function setMemberPipelineAccess(userId: string, pipelineIds: number[] | null) {
+    try {
+        const me = await getCurrentProfile();
+        if (!me) throw new Error("Não autenticado.");
+        if (me.role !== "admin") throw new Error("Apenas administradores mudam o acesso.");
+        if (userId === me.userId) throw new Error("Você não pode restringir o seu próprio acesso.");
+
+        const admin = createClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.SUPABASE_SERVICE_ROLE_KEY!
+        );
+        const { data: target } = await admin.from("profiles").select("id, tenant_id").eq("id", userId).maybeSingle();
+        if (!target || target.tenant_id !== me.tenantId) throw new Error("Usuário não encontrado nesta empresa.");
+
+        let ids: number[] | null = null;
+        if (pipelineIds && pipelineIds.length > 0) {
+            const { data: pipes } = await admin
+                .from("pipelines")
+                .select("id")
+                .eq("tenant_id", me.tenantId)
+                .eq("kind", "deals")
+                .in("id", pipelineIds.map(Number));
+            ids = (pipes ?? []).map((p: any) => Number(p.id));
+            if (ids.length === 0) throw new Error("Escolha pelo menos um funil de vendas desta empresa.");
+        }
+
+        const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
+            app_metadata: { allowed_pipelines: ids },
+        });
+        if (authErr) throw authErr;
+
+        // Restrito nunca fica admin.
+        const { error: profErr } = await admin
+            .from("profiles")
+            .update(ids ? { allowed_pipeline_ids: ids, role: "vendedor" } : { allowed_pipeline_ids: null })
+            .eq("id", userId);
+        if (profErr) throw profErr;
+
+        revalidatePath("/settings/team");
+        return { success: true };
+    } catch (error: any) {
+        console.error("setMemberPipelineAccess Error:", error);
         return { success: false, error: error.message };
     }
 }

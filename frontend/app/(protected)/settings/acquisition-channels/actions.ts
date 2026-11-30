@@ -18,7 +18,7 @@ const DEFAULT_CHANNELS = [
 // Lista os canais do tenant. Se ainda nao tiver nenhum, semeia os 3 padrao.
 export async function getAcquisitionChannels() {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ allowRestricted: true }); // so leitura; a tela do card do usuario restrito tambem usa
         const supabase = svc();
 
         let { data, error } = await supabase

@@ -2,6 +2,7 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
+import { restrictedPipelinesOf } from "@/lib/access-core";
 
 export async function updateProfile(formData: FormData) {
     const supabase = await createClient();
@@ -9,8 +10,8 @@ export async function updateProfile(formData: FormData) {
 
     const { data: { user } } = await supabase.auth.getUser();
 
-    if (!user) {
-        return { success: false, error: "Usuário não autenticado" };
+    if (!user || restrictedPipelinesOf(user)) {
+        return { success: false, error: user ? "Acesso restrito." : "Usuário não autenticado" };
     }
 
     try {

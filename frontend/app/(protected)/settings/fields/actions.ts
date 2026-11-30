@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 
 export async function getFields() {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ allowRestricted: true }); // so leitura; a tela do card do usuario restrito tambem usa
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

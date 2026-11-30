@@ -21,6 +21,7 @@ import {
   normalizeBrazilianPhone,
 } from "@/lib/webinar/scraper";
 import { isModuleEnabled } from "@/lib/modules";
+import { restrictedPipelinesOf } from "@/lib/access-core";
 
 async function getTenantId(): Promise<string | null> {
   const supabase = await createClient();
@@ -28,6 +29,7 @@ async function getTenantId(): Promise<string | null> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
+  if (restrictedPipelinesOf(user)) return null; // usuario restrito a funis nao usa webinar
 
   const { data: profile } = await supabase
     .from("profiles")

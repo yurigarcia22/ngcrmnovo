@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { getMembers, inviteMember, revokeInvite, removeMember, updateMemberRole } from "./actions";
-import { User, Plus, Mail, Shield, Clock, CheckCircle, Trash2, Users } from "lucide-react";
+import { getMembers, inviteMember, revokeInvite, removeMember, updateMemberRole, setMemberPipelineAccess } from "./actions";
+import { getPipelines } from "@/app/(protected)/leads/actions";
+import { User, Plus, Mail, Shield, Clock, CheckCircle, Trash2, Users, Lock } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { toast } from "@/lib/toast";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -16,6 +17,8 @@ export default function TeamPage() {
     const [inviteEmail, setInviteEmail] = useState("");
     const [inviteLoading, setInviteLoading] = useState(false);
     const [currentUser, setCurrentUser] = useState<any>(null);
+    // Funis de vendas, pra escolher o acesso restrito (parceiro que so ve um funil).
+    const [salesPipelines, setSalesPipelines] = useState<{ id: number; name: string }[]>([]);
 
     const supabase = createClient();
     const confirm = useConfirm();
@@ -23,6 +26,9 @@ export default function TeamPage() {
     useEffect(() => {
         fetchData();
         getCurrentUser();
+        getPipelines().then((r: any) => {
+            if (r?.success) setSalesPipelines((r.data ?? []).map((p: any) => ({ id: Number(p.id), name: p.name })));
+        });
     }, []);
 
     useEffect(() => {
@@ -103,6 +109,27 @@ export default function TeamPage() {
         }
     }
 
+    async function handleAccessUpdate(member: any, value: string) {
+        const ids = value === "all" ? null : [Number(value)];
+        const nome = member.full_name || member.email || "esta pessoa";
+        if (ids) {
+            const funil = salesPipelines.find((p) => p.id === ids[0])?.name ?? "este funil";
+            const ok = await confirm({
+                title: `Restringir ${nome}?`,
+                description: `${nome} vai ver só a aba Leads com o "${funil}". Nada de cold call, disparos, chat, dashboard ou configurações. Vale no próximo login (ou em até 1 hora).`,
+                confirmText: "Restringir",
+            });
+            if (!ok) return;
+        }
+        const res = await setMemberPipelineAccess(member.id, ids);
+        if (res.success) {
+            toast.success(ids ? "Acesso restrito salvo" : "Acesso total liberado");
+            fetchData();
+        } else {
+            toast.error("Erro ao mudar o acesso", res.error);
+        }
+    }
+
     async function handleRoleUpdate(userId: string, newRole: 'admin' | 'vendedor') {
         const res = await updateMemberRole(userId, newRole);
         if (res.success) {
@@ -167,6 +194,24 @@ export default function TeamPage() {
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-4">
+                                    <div className="flex items-center gap-1.5">
+                                        {Array.isArray(member.allowed_pipeline_ids) && member.allowed_pipeline_ids.length > 0 && (
+                                            <Lock size={14} className="text-amber-600" aria-hidden />
+                                        )}
+                                        <select
+                                            aria-label={`Acesso de ${member.full_name || member.email}`}
+                                            title="Acesso total ou só a um funil (parceiro)"
+                                            className="text-sm bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-700 outline-none focus:ring-2 focus:ring-blue-100 max-w-[220px]"
+                                            value={Array.isArray(member.allowed_pipeline_ids) && member.allowed_pipeline_ids.length > 0 ? String(member.allowed_pipeline_ids[0]) : "all"}
+                                            onChange={(e) => handleAccessUpdate(member, e.target.value)}
+                                            disabled={currentUser?.id === member.id}
+                                        >
+                                            <option value="all">Acesso total</option>
+                                            {salesPipelines.map((p) => (
+                                                <option key={p.id} value={String(p.id)}>Só o funil: {p.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
                                     <select
                                         aria-label={`Função de ${member.full_name || member.email}`}
                                         className="text-sm bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-700 outline-none focus:ring-2 focus:ring-blue-100"

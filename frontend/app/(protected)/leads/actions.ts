@@ -1,18 +1,19 @@
 "use server";
 
 import { createClient } from "@supabase/supabase-js";
-import { getTenantId } from "@/app/actions";
+import { getAccessScope, assertPipelineInScope } from "@/lib/access";
 
 // 1. Get List of Pipelines
 export async function getPipelines() {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
         );
 
-        const { data, error } = await supabase
+        let pipelinesQuery = supabase
             .from("pipelines")
             // is_inbox/is_won/is_lost/color sao usados pelo NewLeadModal para esconder
             // Ganho/Perdido e escolher a etapa de entrada. Sem eles vinham undefined e
@@ -21,6 +22,9 @@ export async function getPipelines() {
             .eq("tenant_id", tenantId)
             .eq("kind", "deals")  // /leads so mostra funis de venda
             .order("created_at", { ascending: true });
+        // Usuario restrito (parceiro) so ve os funis liberados pra ele.
+        if (scope.pipelines) pipelinesQuery = pipelinesQuery.in("id", scope.pipelines);
+        const { data, error } = await pipelinesQuery;
 
         if (error) throw error;
         // Ordena as stages por position (o embed nao garante ordem).
@@ -37,7 +41,12 @@ export async function getPipelines() {
 // 2. Get Board Data (Stages + Deals)
 export async function getBoardData(pipelineId?: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            if (!pipelineId) pipelineId = scope.pipelines[0] != null ? String(scope.pipelines[0]) : undefined;
+            assertPipelineInScope(scope, pipelineId);
+        }
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

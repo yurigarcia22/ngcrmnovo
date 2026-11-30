@@ -21,7 +21,7 @@ function readProductForm(formData: FormData) {
 
 export async function getProducts(search?: string) {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ allowRestricted: true }); // so leitura; a tela do card do usuario restrito tambem usa
         const supabase = await createClient();
 
         let query = supabase

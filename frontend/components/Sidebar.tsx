@@ -34,9 +34,12 @@ import type { TenantModulesMap } from "@/lib/modules";
 export default function Sidebar({
     initialOpen = true,
     modules,
+    restricted = false,
 }: {
     initialOpen?: boolean;
     modules: TenantModulesMap;
+    /** Usuario restrito a funis (parceiro): so Leads e Sair. */
+    restricted?: boolean;
 }) {
     const [open, setOpen] = useState(initialOpen);
     const [isMounted, setIsMounted] = useState(false);
@@ -177,13 +180,15 @@ export default function Sidebar({
                     />
                 )}
 
-                <Option
-                    Icon={CheckSquare}
-                    title="Meu Dia"
-                    href="/meu-dia"
-                    isActive={pathname.startsWith("/meu-dia")}
-                    open={open}
-                />
+                {!restricted && (
+                    <Option
+                        Icon={CheckSquare}
+                        title="Meu Dia"
+                        href="/meu-dia"
+                        isActive={pathname.startsWith("/meu-dia")}
+                        open={open}
+                    />
+                )}
 
                 {(modules.leads || modules.cold_call || modules.webinar || modules.disparos || modules.prospeccao) && open && (
                     <div className="mt-6 mb-2 ml-2 text-sm font-semibold text-slate-700">
@@ -236,13 +241,15 @@ export default function Sidebar({
                         open={open}
                     />
                 )}
-                <Option
-                    Icon={BrainCircuit}
-                    title="Inteligência"
-                    href="/inteligencia"
-                    isActive={pathname.startsWith("/inteligencia")}
-                    open={open}
-                />
+                {!restricted && (
+                    <Option
+                        Icon={BrainCircuit}
+                        title="Inteligência"
+                        href="/inteligencia"
+                        isActive={pathname.startsWith("/inteligencia")}
+                        open={open}
+                    />
+                )}
 
                 {modules.veterinaria && open && (
                     <div className="mt-6 mb-2 ml-2 text-sm font-semibold text-slate-700">
@@ -298,13 +305,15 @@ export default function Sidebar({
             {/* Footer / Settings Area */}
             <div className="p-4 mt-auto border-t border-slate-200/80 bg-slate-50">
                 <div className="space-y-1.5">
-                    <Option
-                        Icon={Settings}
-                        title="Configurações"
-                        href="/settings"
-                        isActive={pathname.startsWith("/settings")}
-                        open={open}
-                    />
+                    {!restricted && (
+                        <Option
+                            Icon={Settings}
+                            title="Configurações"
+                            href="/settings"
+                            isActive={pathname.startsWith("/settings")}
+                            open={open}
+                        />
+                    )}
                     <button
                         onClick={() => logout()}
                         className={cn(

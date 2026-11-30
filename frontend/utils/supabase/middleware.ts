@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { restrictedPipelinesOf, isPathAllowedForRestricted, RESTRICTED_HOME } from '@/lib/access-core'
 
 export async function updateSession(request: NextRequest) {
     let supabaseResponse = NextResponse.next({
@@ -33,8 +34,26 @@ export async function updateSession(request: NextRequest) {
         }
     )
 
-    // Apenas atualiza a sessão, sem lógica de negócio complexa que possa quebrar
-    await supabase.auth.getUser()
+    // Atualiza a sessão
+    const { data: { user } } = await supabase.auth.getUser()
+
+    // Usuario restrito a funis (parceiro): so abre /leads e a pagina do card.
+    // API fica toda fechada pra ele; qualquer outra pagina volta pra /leads.
+    if (user && restrictedPipelinesOf(user)) {
+        const path = request.nextUrl.pathname
+        if (!isPathAllowedForRestricted(path)) {
+            if (path.startsWith('/api/')) {
+                return NextResponse.json({ error: 'Acesso restrito.' }, { status: 403 })
+            }
+            const url = request.nextUrl.clone()
+            url.pathname = RESTRICTED_HOME
+            url.search = ''
+            const redirect = NextResponse.redirect(url)
+            // Mantem os cookies de sessao renovados neste request.
+            supabaseResponse.cookies.getAll().forEach((c) => redirect.cookies.set(c))
+            return redirect
+        }
+    }
 
     return supabaseResponse
 }

@@ -24,7 +24,7 @@ export default async function ProtectedLayout({
     return (
         <VocabProvider vetOn={isVet}>
             <div className={`flex h-screen ${isVet ? "theme-vet" : ""}`} suppressHydrationWarning>
-                <Sidebar initialOpen={initialOpen} modules={ctx.modules} />
+                <Sidebar initialOpen={initialOpen} modules={ctx.modules} restricted={!!ctx.restrictedPipelines} />
                 <main className="flex-1 overflow-y-auto h-full">
                     {children}
                 </main>

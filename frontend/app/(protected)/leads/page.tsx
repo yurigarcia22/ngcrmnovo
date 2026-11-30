@@ -6,6 +6,7 @@ import confetti from "canvas-confetti";
 import { markAsWon, markAsLost, recoverDeal, getTeamMembers, deleteDeals, updateDeals, addDealMember } from "@/app/actions";
 import LossReasonDialog from "@/components/deal/LossReasonDialog";
 import { getPipelines, getBoardData } from "./actions";
+import { restrictedPipelinesOf } from "@/lib/access-core";
 import { qk } from "@/lib/query-keys";
 import { GitPullRequest, CheckSquare, Square } from "lucide-react";
 
@@ -213,7 +214,10 @@ export default function LeadsPage() {
             const { data: { user } } = await supabase.auth.getUser();
             if (user) {
                 setCurrentUserId(user.id);
-                setFilters((f) => (f.owner === 'loading' ? { ...f, owner: user.id } : f));
+                // Parceiro restrito a um funil ve todos os cards do funil (os cards sao de
+                // outras pessoas da equipe); o resto comeca em "Meus leads".
+                const defaultOwner = restrictedPipelinesOf(user) ? 'all' : user.id;
+                setFilters((f) => (f.owner === 'loading' ? { ...f, owner: defaultOwner } : f));
             }
         })();
         // eslint-disable-next-line react-hooks/exhaustive-deps

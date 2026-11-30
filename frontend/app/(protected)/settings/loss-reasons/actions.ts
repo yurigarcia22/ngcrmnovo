@@ -6,7 +6,7 @@ import { getTenantId as fetchTenantId } from "@/app/actions";
 
 export async function getLossReasons() {
     try {
-        const tenantId = await fetchTenantId();
+        const tenantId = await fetchTenantId({ allowRestricted: true }); // so leitura; a tela do card do usuario restrito tambem usa
         const supabase = await createClient();
 
         const { data, error } = await supabase

@@ -7,61 +7,20 @@ import { createClient as createSupabaseServerClient } from "@/utils/supabase/ser
 import { scheduleTaskNotifications } from "@/lib/notifications";
 import { normalizeToCanonical, getPossibleVariants, isPlausibleBRPhone } from "@/lib/phone";
 import { todayBR, addDaysYMD, dayRangeBR } from "@/lib/br-time";
+import { getAccessScope, denyRestrictedUser, assertDealsInScope, assertStageInScope, assertContactInScope, assertPipelineInScope, dealIdOf } from "@/lib/access";
+import { restrictedPipelinesOf, RESTRICTED_MESSAGE } from "@/lib/access-core";
 import * as XLSX from 'xlsx';
 import OpenAI from 'openai';
 
 // --- HELPER: Get Tenant ID ---
-export async function getTenantId() {
-    const cookieStore = await cookies();
-
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return cookieStore.getAll()
-                },
-                setAll(cookiesToSet) {
-                    try {
-                        cookiesToSet.forEach(({ name, value, options }) =>
-                            cookieStore.set(name, value, options)
-                        )
-                    } catch {
-                        // The `setAll` method was called from a Server Component.
-                        // This can be ignored if you have middleware refreshing
-                        // user sessions.
-                    }
-                },
-            },
-        }
-    );
-
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-        throw new Error("Usuário não autenticado.");
+export async function getTenantId(opts?: { allowRestricted?: boolean }) {
+    const scope = await getAccessScope();
+    // Usuario restrito a funis (parceiro) so passa nas actions da tela de Leads e do
+    // card, que pedem allowRestricted e conferem o funil (ver lib/access.ts).
+    if (scope.pipelines && !opts?.allowRestricted) {
+        throw new Error(RESTRICTED_MESSAGE);
     }
-
-    // Busca o tenant_id no perfil do usuário
-    // Usamos o Admin Client aqui pois policies de profile podem ser estritas
-    const adminClient = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-
-    const { data: profile, error } = await adminClient
-        .from("profiles")
-        .select("tenant_id")
-        .eq("id", user.id)
-        .single();
-
-    if (error || !profile?.tenant_id) {
-        console.error("Erro ao buscar tenant_id:", error);
-        throw new Error("Falha ao identificar a empresa do usuário.");
-    }
-
-    return profile.tenant_id;
+    return scope.tenantId;
 }
 
 // --- HELPER: confere se o cold_lead e do tenant (as actions usam service role e passam por cima da RLS) ---
@@ -101,6 +60,7 @@ export async function getCurrentProfile(): Promise<{ userId: string; tenantId: s
 
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return null;
+        if (restrictedPipelinesOf(user)) return null;
 
         const adminClient = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -206,6 +166,7 @@ export async function getConversationNumberInfo(dealId: string) {
         const supabase = await createSupabaseServerClient();
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return { success: false, error: "Nao autenticado." };
+        if (restrictedPipelinesOf(user)) return { success: false, error: RESTRICTED_MESSAGE };
 
         const adminClient = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -294,6 +255,7 @@ export async function sendMessage(phone: string, text: string, context: { dealId
         if (authError || !user) {
             throw new Error("Usuário não autenticado. Por favor, faça login novamente.");
         }
+        denyRestrictedUser(user);
 
         // 3. Obter Tenant ID
         const adminClient = createClient(
@@ -458,7 +420,13 @@ export async function createLead(data: {
     tagIds?: (number | string)[];
 }) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            if (!data.pipelineId && !data.stageId) throw new Error(RESTRICTED_MESSAGE);
+            if (data.pipelineId) assertPipelineInScope(scope, data.pipelineId);
+            if (data.stageId) await assertStageInScope(scope, data.stageId);
+        }
 
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -641,7 +609,10 @@ export async function updateDeal(dealId: string, data: any) {
     try {
         // Service role ignora RLS, entao filtramos por tenant_id no servidor para
         // impedir que um usuario altere um deal de outra empresa (IDOR).
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
+        if (data?.stage_id != null) await assertStageInScope(scope, data.stage_id);
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -672,7 +643,9 @@ export async function updateDeal(dealId: string, data: any) {
 
 export async function updateContact(contactId: string, data: any) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertContactInScope(scope, contactId);
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -737,7 +710,9 @@ export async function deleteContact(contactId: string, deleteDealsOption: boolea
 
 export async function deleteDeal(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -776,7 +751,9 @@ export async function deleteDeals(dealIds: string[]) {
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
 
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, dealIds);
 
         // So opera sobre os deals que REALMENTE pertencem ao tenant (service role
         // ignora RLS; sem isso, ids de outro tenant apagariam mensagens alheias).
@@ -817,9 +794,13 @@ export async function addDealContact(dealId: string, contact: { name: string, ph
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
 
+        const scope = await getAccessScope();
+        await assertDealsInScope(scope, [dealId]);
+        const { id: _ignoreId, deal_id: _ignoreDeal, ...safeContact } = (contact ?? {}) as any;
+
         const { data, error } = await supabase
             .from("deal_contacts")
-            .insert({ ...contact, deal_id: dealId })
+            .insert({ ...safeContact, deal_id: dealId })
             .select()
             .single();
 
@@ -836,6 +817,11 @@ export async function removeDealContact(contactId: string) {
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
+
+        const scope = await getAccessScope();
+        const ownerDeal = await dealIdOf("deal_contacts", contactId);
+        if (!ownerDeal) throw new Error("Contato do card não encontrado.");
+        await assertDealsInScope(scope, [ownerDeal]);
 
         const { error } = await supabase
             .from("deal_contacts")
@@ -855,6 +841,9 @@ export async function getDealContacts(dealId: string) {
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
+
+        const scope = await getAccessScope();
+        await assertDealsInScope(scope, [dealId]);
 
         const { data, error } = await supabase
             .from("deal_contacts")
@@ -880,6 +869,14 @@ export async function updateDealContact(contactId: string, updates: any) {
         // For simplicity, let's just update the specific contact for now. 
         // Ideally, we'd use a transaction or a second query to unset others 
         // if updates.is_primary is true.
+
+        const scope = await getAccessScope();
+        const ownerDeal = await dealIdOf("deal_contacts", contactId);
+        if (!ownerDeal) throw new Error("Contato do card não encontrado.");
+        await assertDealsInScope(scope, [ownerDeal]);
+        // Nao deixa trocar o card nem o id pelo update.
+        const { id: _ignoreId, deal_id: _ignoreDeal, ...safeUpdates } = (updates ?? {}) as any;
+        updates = safeUpdates;
 
         if (updates.is_primary) {
             // Fetch deal_id to unset others
@@ -908,7 +905,9 @@ export async function updateDealContact(contactId: string, updates: any) {
 
 export async function addDealMember(dealId: string, userId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -949,7 +948,13 @@ export async function addDealMember(dealId: string, userId: string) {
 
 export async function removeDealMember(memberId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            const scopedDeal = await dealIdOf("deal_members", memberId);
+            if (!scopedDeal) throw new Error(RESTRICTED_MESSAGE);
+            await assertDealsInScope(scope, [scopedDeal]);
+        }
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -972,7 +977,13 @@ export async function removeDealMember(memberId: string) {
 // MEETING RESCHEDULE ACTION
 export async function rescheduleTask(taskId: string, newDate: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            const scopedDeal = await dealIdOf("tasks", taskId);
+            if (!scopedDeal) throw new Error(RESTRICTED_MESSAGE);
+            await assertDealsInScope(scope, [scopedDeal]);
+        }
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -997,7 +1008,10 @@ export async function updateDeals(dealIds: string[], updates: any) {
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
 
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, dealIds);
+        if (updates?.stage_id != null) await assertStageInScope(scope, updates.stage_id);
 
         const { error } = await supabase
             .from("deals")
@@ -1175,7 +1189,9 @@ export async function sendMedia(formData: FormData) {
 
 export async function addNote(dealId: string, content: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -1198,7 +1214,9 @@ export async function addNote(dealId: string, content: string) {
 
 export async function getNotes(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1523,7 +1541,10 @@ export async function getMyTasksRange(startISO: string, endISO: string, userIdOv
 
 export async function createTask(dealId: string | null, description: string, dueDate: string, coldLeadId?: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines && (!dealId || coldLeadId)) throw new Error(RESTRICTED_MESSAGE);
+        if (dealId) await assertDealsInScope(scope, [dealId]);
         const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
         const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
         const supabase = createClient(supabaseUrl, supabaseKey);
@@ -1900,7 +1921,9 @@ async function resolveTerminalStage(admin: any, tenantId: string, dealId: string
 
 export async function markAsWon(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1927,7 +1950,9 @@ export async function markAsWon(dealId: string) {
 
 export async function markAsLost(dealId: string, reason?: string, details?: string, lossReasonId?: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1960,7 +1985,9 @@ export async function markAsLost(dealId: string, reason?: string, details?: stri
 // Alem do contador, grava nota no historico pra ficar auditavel na timeline.
 export async function registerTouchpoint(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -1991,7 +2018,9 @@ export async function registerTouchpoint(dealId: string) {
 // ultima nota "Ponto de contato registrado" do historico.
 export async function unregisterTouchpoint(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2027,7 +2056,9 @@ export async function unregisterTouchpoint(dealId: string) {
 }
 
 export async function recoverDeal(dealId: string) {
-    const tenantId = await getTenantId();
+    const scope = await getAccessScope();
+    const tenantId = scope.tenantId;
+    await assertDealsInScope(scope, [dealId]);
     const supabase = createClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2101,7 +2132,9 @@ export async function deleteTag(tagId: string) {
 
 export async function addTagToDeal(dealId: string, tagId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2129,6 +2162,13 @@ export async function removeTagFromDeal(dealId: string, tagId: string) {
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
+
+    try {
+        const scope = await getAccessScope();
+        await assertDealsInScope(scope, [dealId]);
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
 
     const { error } = await supabase
         .from('deal_tags')
@@ -2166,7 +2206,9 @@ export async function getDeals() {
 // Helper to log system events
 export async function logSystemActivity(dealId: string, content: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2191,7 +2233,9 @@ export async function logSystemActivity(dealId: string, content: string) {
 
 export async function getDealById(id: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [id]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2228,7 +2272,9 @@ export async function getDealById(id: string) {
 
 export async function getMessages(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2301,7 +2347,7 @@ export async function transcribeMessageAudio(messageId: string) {
 
 export async function getTeamMembers() {
     try {
-        const tenantId = await getTenantId();
+        const tenantId = await getTenantId({ allowRestricted: true }); // so nomes, pra mostrar o dono do card
         const adminClient = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2657,7 +2703,9 @@ export async function importWhatsappHistory(dealId: string, phone: string) {
 // Usamos service role + verificacao de tenant (negocio pertence ao tenant).
 export async function getDealItems(dealId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const admin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2683,7 +2731,9 @@ export async function getDealItems(dealId: string) {
 
 export async function upsertDealItems(dealId: string, items: any[]) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const admin = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2745,7 +2795,9 @@ export async function checkDealHasMessages(dealId: string) {
 // --- HELPER: Create Contact/Company ---
 export async function createContactForDeal(dealId: string, contactData: { name: string, phone: string, email: string }) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2810,7 +2862,9 @@ export async function createContactForDeal(dealId: string, contactData: { name: 
 
 export async function createCompanyForDeal(dealId: string, companyName: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        await assertDealsInScope(scope, [dealId]);
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -2872,7 +2926,9 @@ export async function getWhatsappInstances() {
 /** Conta total de mensagens inbound nao lidas do tenant atual. */
 export async function getUnreadCount(): Promise<{ success: boolean; count?: number; error?: string }> {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        if (scope.pipelines) return { success: true, count: 0 }; // restrito nao tem chat
+        const tenantId = scope.tenantId;
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3071,7 +3127,13 @@ export async function setDealResolved(dealId: string, resolved: boolean) {
 // --- Pin/Unpin Message ---
 export async function toggleMessagePin(messageId: string, pinned: boolean) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            const scopedDeal = await dealIdOf("messages", messageId);
+            if (!scopedDeal) throw new Error(RESTRICTED_MESSAGE);
+            await assertDealsInScope(scope, [scopedDeal]);
+        }
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!
@@ -3155,7 +3217,13 @@ export async function promoteToLead(dealId: string, title?: string, value?: numb
 // --- HELPER: Complete Task ---
 export async function completeTask(taskId: string) {
     try {
-        const tenantId = await getTenantId();
+        const scope = await getAccessScope();
+        const tenantId = scope.tenantId;
+        if (scope.pipelines) {
+            const scopedDeal = await dealIdOf("tasks", taskId);
+            if (!scopedDeal) throw new Error(RESTRICTED_MESSAGE);
+            await assertDealsInScope(scope, [scopedDeal]);
+        }
         const supabase = createClient(
             process.env.NEXT_PUBLIC_SUPABASE_URL!,
             process.env.SUPABASE_SERVICE_ROLE_KEY!

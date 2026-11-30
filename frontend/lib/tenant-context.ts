@@ -8,12 +8,15 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
-import { getTenantModules, type TenantModulesMap } from "@/lib/modules";
+import { getTenantModules, MODULE_KEYS, type TenantModulesMap } from "@/lib/modules";
+import { restrictedPipelinesOf } from "@/lib/access-core";
 
 export interface TenantContext {
     tenantId: string;
     userId: string;
     modules: TenantModulesMap;
+    /** Funis liberados do usuario restrito (parceiro); null = acesso normal. */
+    restrictedPipelines: number[] | null;
 }
 
 /**
@@ -66,11 +69,16 @@ export async function getTenantContext(): Promise<TenantContext | null> {
 
     if (!profile?.tenant_id) return null;
 
-    const modules = await getTenantModules(profile.tenant_id);
+    const restrictedPipelines = restrictedPipelinesOf(user);
+    // Usuario restrito so tem a aba Leads (o resto some do menu e o guardModule barra).
+    const modules = restrictedPipelines
+        ? (Object.fromEntries(MODULE_KEYS.map((k) => [k, k === "leads"])) as TenantModulesMap)
+        : await getTenantModules(profile.tenant_id);
 
     return {
         tenantId: profile.tenant_id,
         userId: user.id,
         modules,
+        restrictedPipelines,
     };
 }

@@ -2,6 +2,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { restrictedPipelinesOf } from "@/lib/access-core";
 
 export async function finishSetup(formData: FormData) {
     const cookieStore = await cookies()
@@ -31,6 +32,10 @@ export async function finishSetup(formData: FormData) {
 
     // 2. Verifica quem é o usuário
     const { data: { user }, error: authError } = await supabase.auth.getUser()
+
+    if (!authError && user && restrictedPipelinesOf(user)) {
+        throw new Error('Acesso restrito.')
+    }
 
     if (authError || !user) {
         console.error('Erro de Auth:', authError)
