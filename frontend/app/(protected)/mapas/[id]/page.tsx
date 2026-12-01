@@ -87,7 +87,7 @@ export default function MapaPedidoPage() {
         return <div className="flex items-center justify-center py-32 text-slate-500"><Loader2 className="w-6 h-6 animate-spin" /></div>;
     }
 
-    const { pedido, lead, gerador, posicao, pdfUrl } = info;
+    const { pedido, lead, gerador, posicao, pdfUrl, email } = info;
     const r = pedido.resultado || {};
     const pct = pedido.status === 'pronto' ? 100 : pedido.progresso || 0;
     const final = FINAIS.includes(pedido.status);
@@ -138,8 +138,8 @@ export default function MapaPedidoPage() {
                             <RefreshCw className="w-4 h-4" /> Gerar de novo
                         </button>
                         {pedido.status === 'pronto' && (
-                            <button onClick={mandarEmail} disabled={ocupado} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-blue-600 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">
-                                <Mail className="w-4 h-4" /> Mandar e-mail com o Mapa
+                            <button onClick={mandarEmail} disabled={ocupado} className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-[#1c2a5c] text-sm font-bold text-white hover:brightness-110 disabled:opacity-50">
+                                <Mail className="w-4 h-4" /> {email ? 'Mandar de novo' : 'Mandar e-mail com o Mapa'}
                             </button>
                         )}
                     </div>
@@ -161,7 +161,7 @@ export default function MapaPedidoPage() {
                     </div>
                 </div>
                 <div className="mt-3 h-2.5 w-full rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-                    <div className={`h-full rounded-full transition-all duration-700 ${pedido.status === 'erro' ? 'bg-rose-500' : pedido.status === 'bloqueado' ? 'bg-amber-500' : 'bg-blue-600'}`} style={{ width: `${pct}%` }} />
+                    <div className={`h-full rounded-full transition-all duration-700 ${pedido.status === 'erro' ? 'bg-rose-500' : pedido.status === 'bloqueado' ? 'bg-amber-500' : 'bg-[#e4604e]'}`} style={{ width: `${pct}%` }} />
                 </div>
                 {!gerador.online && !final && (
                     <p className="mt-3 flex items-start gap-1.5 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -210,7 +210,7 @@ export default function MapaPedidoPage() {
                                         return (
                                             <li key={k}>
                                                 <div className="flex justify-between text-xs text-slate-600"><span>{nome}</span><span className="font-semibold tabular-nums text-slate-800">{v}/{teto}</span></div>
-                                                <div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${(v / teto) * 100}%` }} /></div>
+                                                <div className="mt-1 h-1.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#e4604e]" style={{ width: `${(v / teto) * 100}%` }} /></div>
                                             </li>
                                         );
                                     })}
@@ -221,6 +221,16 @@ export default function MapaPedidoPage() {
                             </p>
                             {noLead && pedido.status === 'pronto' && (
                                 <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-700"><CheckCircle2 className="w-4 h-4" /> Já está no lead: o &quot;Mandar e-mail&quot; do lead anexa este PDF.</p>
+                            )}
+                            {email && (
+                                <div className="mt-4 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+                                    <div className="font-semibold text-slate-900">E-mail com o Mapa</div>
+                                    <ul className="mt-1.5 space-y-1">
+                                        <li className="flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-slate-500" /> Enviado em {new Date(email.enviadoEm).toLocaleString('pt-BR')} para {email.para}</li>
+                                        <li className="flex items-center gap-1.5"><CheckCircle2 className={`w-3.5 h-3.5 ${email.abertoEm ? 'text-violet-600' : 'text-slate-300'}`} /> {email.abertoEm ? `Aberto em ${new Date(email.abertoEm).toLocaleString('pt-BR')}` : 'Ainda não abriu'}</li>
+                                        <li className="flex items-center gap-1.5"><CheckCircle2 className={`w-3.5 h-3.5 ${email.respondidoEm ? 'text-emerald-600' : 'text-slate-300'}`} /> {email.respondidoEm ? `Respondido em ${new Date(email.respondidoEm).toLocaleString('pt-BR')}` : 'Ainda não respondeu'}</li>
+                                    </ul>
+                                </div>
                             )}
                         </section>
 
@@ -276,7 +286,7 @@ export default function MapaPedidoPage() {
                 </div>
             )}
 
-            {lead && <EmailComposer isOpen={composer} onClose={() => setComposer(false)} coldLeadId={lead.id} />}
+            {lead && <EmailComposer isOpen={composer} onClose={() => setComposer(false)} coldLeadId={lead.id} onSent={() => { setComposer(false); carregar(); }} />}
         </div>
     );
 }
