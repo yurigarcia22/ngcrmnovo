@@ -6,10 +6,10 @@ import { ColdLead } from "@/types/cold-lead";
 import { toast } from "sonner";
 import { dial } from "@/lib/dialer";
 import { useRouter } from "next/navigation";
-import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail, Sparkles } from "lucide-react";
+import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail, Sparkles, Loader2 } from "lucide-react";
 import { nomeCurtoEmpresa } from "@/lib/email-contato";
 import { EmailComposer } from "@/components/email/EmailComposer";
-import { mapaPermitido, pedirMapa } from "@/app/actions-mapa";
+import { mapaPermitido, pedirMapa, getMapaDoLead } from "@/app/actions-mapa";
 import { addColdLeadNote, getColdLeadNotes, createTask, updateColdLeadNote, createColdCallFollowup, getColdCallFollowups, updateColdCallFollowup, startConversationForPhone } from "@/app/actions";
 import { registerColdLeadStage } from "@/app/(protected)/cold-call/actions";
 import { formatPhoneBR } from "@/lib/br-time";
@@ -79,6 +79,23 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
     const [composerOpen, setComposerOpen] = useState(false);
     const [podeMapa, setPodeMapa] = useState<boolean>(mapaPermitidoCache ?? false);
     const [pedindoMapa, setPedindoMapa] = useState(false);
+    // Ultimo Mapa deste lead: o progresso aparece aqui mesmo, sem abrir outra pagina.
+    const [mapaPed, setMapaPed] = useState<any>(null);
+    const mapaAtivo = !!mapaPed && ["na_fila", "processando"].includes(mapaPed.status);
+    useEffect(() => {
+        if (!isOpen || !podeMapa) return;
+        let vivo = true;
+        const ler = () => getMapaDoLead(lead.id).then(r => { if (vivo && r?.success) setMapaPed(r.data); }).catch(() => {});
+        ler();
+        return () => { vivo = false; };
+    }, [isOpen, podeMapa, lead.id]);
+    useEffect(() => {
+        if (!isOpen || !mapaAtivo) return;
+        const t = setInterval(() => {
+            getMapaDoLead(lead.id).then(r => { if (r?.success) setMapaPed(r.data); }).catch(() => {});
+        }, 4000);
+        return () => clearInterval(t);
+    }, [isOpen, mapaAtivo, lead.id]);
     useEffect(() => {
         if (mapaPermitidoCache !== null) return;
         mapaPermitido().then(r => { mapaPermitidoCache = !!r?.permitido; setPodeMapa(mapaPermitidoCache); }).catch(() => {});
@@ -501,20 +518,17 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
         }
     }
 
-    // Pede o Mapa de Oportunidades e abre a pagina de acompanhamento numa aba nova.
+    // Pede o Mapa de Oportunidades. O progresso aparece no topo do lead.
     async function handleGerarMapa() {
-        const aba = window.open("about:blank", "_blank"); // abre ja no clique, senao o navegador bloqueia
         setPedindoMapa(true);
         const r: any = await pedirMapa(lead.id);
         setPedindoMapa(false);
         if (!r?.success || !r.id) {
-            aba?.close();
             toast.error(r?.error || "Não consegui pedir o Mapa");
             return;
         }
-        toast.success(r.existente ? "Esse lead já tem um Mapa sendo gerado." : "Mapa na fila. Acompanhe na aba que abriu.");
-        if (aba) aba.location.href = `/mapas/${r.id}`;
-        else router.push(`/mapas/${r.id}`);
+        toast.success(r.existente ? "Esse lead já tem um Mapa sendo gerado." : "Mapa na fila. O progresso aparece aqui no topo do lead.");
+        setMapaPed({ id: r.id, status: "na_fila", progresso: 0, etapa: "Na fila", pontuacao: null, noLead: false });
     }
 
     // Abre o e-mail por cima do lead, ja com template e dados (decisor, intermediario, empresa).
@@ -641,7 +655,7 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
 
                     {/* LIGHT HEADER */}
                     <div className="bg-white text-gray-900 px-6 py-5 flex justify-between items-start shrink-0 border-b border-gray-200">
-                        <div className="space-y-1">
+                        <div className="space-y-1 min-w-0 flex-1 pr-4">
                             <div className="flex items-center gap-3">
                                 {isEditing ? (
                                     <Input
@@ -662,21 +676,40 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-4">
-                            {podeMapa && (
+                        <div className="flex items-center gap-2 shrink-0">
+                            {podeMapa && mapaAtivo && (
+                                <button
+                                    onClick={() => router.push(`/mapas/${mapaPed.id}`)}
+                                    title={mapaPed.etapa || "Gerando o Mapa"}
+                                    className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold whitespace-nowrap shrink-0 border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                                >
+                                    <Loader2 size={16} className="animate-spin" /> Gerando Mapa {mapaPed.progresso || 0}%
+                                </button>
+                            )}
+                            {podeMapa && !mapaAtivo && mapaPed && ["pronto", "bloqueado", "erro"].includes(mapaPed.status) && (
+                                <button
+                                    onClick={() => router.push(`/mapas/${mapaPed.id}`)}
+                                    title="Ver o PDF, a nota e as sugestões do auditor"
+                                    className={`flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold whitespace-nowrap shrink-0 border transition-colors ${mapaPed.status !== "pronto" ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100" : mapaPed.noLead ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
+                                >
+                                    {mapaPed.status === "pronto" ? <CheckCircle size={16} /> : <AlertTriangle size={16} />}
+                                    {mapaPed.status === "pronto" ? `Mapa ${mapaPed.pontuacao ?? "?"}/100` : mapaPed.status === "bloqueado" ? "Mapa bloqueado" : "Mapa com erro"}
+                                </button>
+                            )}
+                            {podeMapa && !mapaAtivo && (
                                 <button
                                     onClick={handleGerarMapa}
                                     disabled={pedindoMapa}
                                     title="Pesquisa, audita e monta o PDF do Mapa de Oportunidades"
-                                    className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold border border-blue-200 bg-white text-blue-700 hover:bg-blue-50 transition-colors disabled:opacity-50"
+                                    className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold whitespace-nowrap shrink-0 border border-blue-200 bg-white text-blue-700 hover:bg-blue-50 transition-colors disabled:opacity-50"
                                 >
-                                    <Sparkles size={16} /> {pedindoMapa ? "Pedindo..." : "Gerar Mapa"}
+                                    <Sparkles size={16} /> {pedindoMapa ? "Pedindo..." : mapaPed ? "Gerar de novo" : "Gerar Mapa"}
                                 </button>
                             )}
                             <button
                                 onClick={handleEmailDecisor}
                                 disabled={savingDecisor}
-                                className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
+                                className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold whitespace-nowrap shrink-0 bg-blue-600 text-white hover:bg-blue-700 transition-colors disabled:opacity-50"
                             >
                                 <Mail size={16} /> Mandar e-mail
                             </button>

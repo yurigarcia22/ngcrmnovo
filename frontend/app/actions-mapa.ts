@@ -77,6 +77,29 @@ export async function pedirMapa(coldLeadId: string) {
     }
 }
 
+/** Ultimo Mapa pedido pra um lead (mostra o progresso dentro do proprio lead). */
+export async function getMapaDoLead(coldLeadId: string) {
+    try {
+        if (!(await permitido())) return { success: false, error: NEGADO };
+        const tenantId = await getTenantId({ area: "cold_call" });
+        const { data } = await admin().from("mapa_pedidos")
+            .select("id, status, progresso, etapa, resultado")
+            .eq("tenant_id", tenantId).eq("cold_lead_id", coldLeadId).neq("status", "cancelado")
+            .order("criado_em", { ascending: false }).limit(1).maybeSingle();
+        if (!data) return { success: true, data: null };
+        return {
+            success: true,
+            data: {
+                id: data.id as string, status: data.status as string, progresso: data.progresso as number,
+                etapa: data.etapa as string | null, pontuacao: data.resultado?.pontuacao ?? null,
+                noLead: !!data.resultado?.no_lead,
+            },
+        };
+    } catch (e: any) {
+        return { success: false, error: e.message };
+    }
+}
+
 export async function getMapaPedido(id: string) {
     try {
         if (!(await permitido())) return { success: false, error: NEGADO };
