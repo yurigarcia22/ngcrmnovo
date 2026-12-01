@@ -259,12 +259,12 @@ def validar_auditar(dados, contexto, ex, meta_pesquisa, lead_id, *, com_auditori
     auditorias = []
     aud = None
 
-    def auditar(base):
+    def auditar(base, teto):
         n = {"fontes": 0}
 
         def ev(nome, alvo):
-            n["fontes"] += 1
-            prog(min(base + 14, base + 4 * n["fontes"]), f"Auditoria conferindo fontes ({n['fontes']})")
+            n["fontes"] += 1  # nunca passa do teto da etapa (a barra nao pode marcar o PDF antes da hora)
+            prog(min(teto, base + 4 * n["fontes"]), f"Auditoria conferindo fontes ({n['fontes']})")
         prog(base, "Auditoria (NG Quality Score)")
         r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log, ao_evento=ev)
         registrar(ex, r["meta"])
@@ -272,7 +272,7 @@ def validar_auditar(dados, contexto, ex, meta_pesquisa, lead_id, *, com_auditori
         return r["auditoria"]
 
     if com_auditoria and not any(c.startswith("schema:") for c in val["criticos"]):
-        aud = auditar(60)
+        aud = auditar(60, 76)
         while revisar and auditoria.precisa_revisao(aud) and ex["revisoes"] < MAX_REVISOES:
             prog(78, f"Revisando o texto (rodada {ex['revisoes'] + 1}), nota {aud['pontuacao_total']}/100")
             rv = auditoria.revisar(dados, contexto, aud, log=log)
@@ -283,7 +283,7 @@ def validar_auditar(dados, contexto, ex, meta_pesquisa, lead_id, *, com_auditori
             antes = aud["pontuacao_total"]
             dados, val = validacao.validar(rv["dados"], contexto, urls_abertas=urls, outros_prospects=outros,
                                            exigir_evidencias=exigir_evidencias)
-            aud = auditar(82)
+            aud = auditar(82, 88)
             # Medido na KRV (30/11): 2 revisoes, 8 min, nota de 81 para 82. Se nao subiu 3 pontos, para.
             if aud["pontuacao_total"] - antes < 3:
                 log(f"revisão subiu só {aud['pontuacao_total'] - antes} ponto(s): parando aqui")
