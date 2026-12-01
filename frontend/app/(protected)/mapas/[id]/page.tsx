@@ -6,9 +6,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Circle, ExternalLink, Loader2, Mail, Monitor, RefreshCw, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Circle, ExternalLink, Loader2, Mail, Monitor, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { getMapaPedido, pedirMapa, usarMapaNoLead } from '@/app/actions-mapa';
+import { excluirMapa, getMapaPedido, pedirMapa, usarMapaNoLead } from '@/app/actions-mapa';
 import { EmailComposer } from '@/components/email/EmailComposer';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 
@@ -115,6 +115,24 @@ export default function MapaPedidoPage() {
         setComposer(true);
     };
 
+    const excluir = async () => {
+        const ok = await confirm({
+            title: 'Excluir este Mapa?',
+            description: noLead
+                ? 'O PDF sai do CRM e deixa de ir anexado no e-mail deste lead. O lead continua no Cold Call.'
+                : 'O PDF sai do CRM. O lead continua no Cold Call.',
+            tone: 'danger',
+            confirmText: 'Excluir Mapa',
+        });
+        if (!ok) return;
+        setOcupado(true);
+        const r = await excluirMapa(pedido.id);
+        setOcupado(false);
+        if (!r.success) { toast.error(r.error || 'Não consegui excluir o Mapa.'); return; }
+        toast.success('Mapa excluído.');
+        router.push('/mapas');
+    };
+
     const gerarDeNovo = async () => {
         if (!lead) return;
         setOcupado(true);
@@ -134,6 +152,9 @@ export default function MapaPedidoPage() {
                 </div>
                 {final && (
                     <div className="flex flex-wrap gap-2">
+                        <button onClick={excluir} disabled={ocupado} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-slate-200 bg-white text-sm font-semibold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50">
+                            <Trash2 className="w-4 h-4" /> Excluir
+                        </button>
                         <button onClick={gerarDeNovo} disabled={ocupado} className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-slate-200 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
                             <RefreshCw className="w-4 h-4" /> Gerar de novo
                         </button>

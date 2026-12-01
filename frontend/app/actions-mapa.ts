@@ -295,6 +295,42 @@ export async function getPainelMapas(dias: number = 30) {
     }
 }
 
+/** Exclui um Mapa: o pedido, o PDF no Storage e, se for o Mapa atual do lead, tira do lead.
+ *  O lead continua; a copia local no PC do Yuri tambem. Mapa sendo gerado nao pode ser excluido. */
+export async function excluirMapa(pedidoId: string) {
+    try {
+        if (!(await permitido())) return { success: false, error: NEGADO };
+        const tenantId = await getTenantId({ area: "cold_call" });
+        const db = admin();
+        const { data: pedido } = await db.from("mapa_pedidos").select("id, cold_lead_id, status, resultado")
+            .eq("id", pedidoId).eq("tenant_id", tenantId).maybeSingle();
+        if (!pedido) return { success: false, error: "Mapa não encontrado." };
+        if (pedido.status === "processando") {
+            return { success: false, error: "Esse Mapa está sendo gerado agora. Espere terminar pra excluir." };
+        }
+        const caminho = pedido.resultado?.mapa_crm?.path as string | undefined;
+        if (caminho) {
+            const { data: lead } = await db.from("cold_leads").select("custom_fields")
+                .eq("id", pedido.cold_lead_id).eq("tenant_id", tenantId).maybeSingle();
+            const cf: any = lead?.custom_fields || {};
+            if (cf.mapa?.path === caminho) {
+                const { mapa: _tirado, ...resto } = cf;
+                await db.from("cold_leads").update({ custom_fields: resto })
+                    .eq("id", pedido.cold_lead_id).eq("tenant_id", tenantId);
+            }
+            if (caminho.startsWith(`mapas/${pedido.cold_lead_id}/`)) {
+                await db.storage.from("crm-media").remove([caminho]);
+            }
+        }
+        const { error } = await db.from("mapa_pedidos").delete().eq("id", pedidoId).eq("tenant_id", tenantId);
+        if (error) throw error;
+        return { success: true };
+    } catch (e: any) {
+        console.error("excluirMapa Error:", e);
+        return { success: false, error: e.message };
+    }
+}
+
 /** Busca de lead do Cold Call pro botao "Novo Mapa" do painel. */
 export async function buscarLeadsMapa(q: string) {
     try {

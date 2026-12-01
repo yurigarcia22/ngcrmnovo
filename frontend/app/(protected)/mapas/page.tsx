@@ -8,10 +8,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
     AlertTriangle, CheckCircle2, ChevronRight, Clock, Eye, FileCheck2, FileText, Inbox, Loader2,
-    Mail, MailCheck, Plus, Reply, Search, Send, XCircle,
+    Mail, MailCheck, Plus, Reply, Search, Send, Trash2, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { buscarLeadsMapa, getPainelMapas, pedirMapa, usarMapaNoLead } from '@/app/actions-mapa';
+import { buscarLeadsMapa, excluirMapa, getPainelMapas, pedirMapa, usarMapaNoLead } from '@/app/actions-mapa';
 import { EmailComposer } from '@/components/email/EmailComposer';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -251,6 +251,24 @@ export default function PainelMapasPage() {
         setComposerLead(l.leadId);
     };
 
+    const excluir = async (l: Linha) => {
+        const ok = await confirm({
+            title: `Excluir o Mapa da ${l.empresa}?`,
+            description: l.noLead
+                ? 'O PDF sai do CRM e deixa de ir anexado no e-mail deste lead. O lead continua no Cold Call.'
+                : 'O PDF sai do CRM. O lead continua no Cold Call.',
+            tone: 'danger',
+            confirmText: 'Excluir Mapa',
+        });
+        if (!ok) return;
+        setOcupado(l.id);
+        const r = await excluirMapa(l.id);
+        setOcupado(null);
+        if (!r.success) { toast.error(r.error || 'Não consegui excluir o Mapa.'); return; }
+        toast.success('Mapa excluído.');
+        carregar();
+    };
+
     if (erro && !d) {
         return <div className="max-w-6xl mx-auto p-6"><p className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{erro}</p></div>;
     }
@@ -461,6 +479,12 @@ export default function PainelMapasPage() {
                                                 <button onClick={() => mandarEmail(l)} disabled={ocupado === l.id}
                                                     className="h-8 inline-flex items-center gap-1 rounded-md px-3 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50" style={{ background: NAVY }}>
                                                     <Mail className="w-3.5 h-3.5" /> {l.email ? 'Mandar de novo' : 'Mandar e-mail'}
+                                                </button>
+                                            )}
+                                            {l.status !== 'processando' && (
+                                                <button onClick={() => excluir(l)} disabled={ocupado === l.id} aria-label={`Excluir o Mapa da ${l.empresa}`} title="Excluir Mapa"
+                                                    className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50">
+                                                    <Trash2 className="w-3.5 h-3.5" />
                                                 </button>
                                             )}
                                         </div>
