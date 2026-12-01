@@ -4,6 +4,7 @@ O mesmo schema serve pra validar o JSON antes de gerar o PDF e pra pedir a
 pesquisa ao Claude Code (--json-schema). Campo sem dado verificado vai como
 null (ou lista vazia): o PDF omite ou mostra "indisponivel", nunca inventa.
 """
+import json
 
 TEXTO_CURTO = {"type": "string", "maxLength": 95}
 URL = {"type": ["string", "null"], "maxLength": 400}
@@ -103,5 +104,52 @@ SCHEMA = {
         "carteira_atual": {"type": ["string", "null"], "maxLength": 130},
         "lacunas": {"type": "array", "maxItems": 12, "items": {"type": "string", "maxLength": 160},
                     "description": "O que nao deu pra verificar. Vai pra revisao, nao pro PDF."},
+        # V2 (30/11/2026): opcional aqui pra nao quebrar JSON antigo (ex.: VEC); obrigatorio na pesquisa.
+        "evidencias": {"type": "array", "maxItems": 40, "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["campo", "url", "trecho", "data_consulta"],
+            "properties": {
+                "campo": {"type": "string", "maxLength": 60},
+                "url": {"type": "string", "maxLength": 400},
+                "trecho": {"type": "string", "maxLength": 220},
+                "data_consulta": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+            }}},
+    },
+}
+
+# A pesquisa precisa devolver as evidencias (o PDF nao usa esse campo).
+SCHEMA_PESQUISA = json.loads(json.dumps(SCHEMA))
+SCHEMA_PESQUISA["required"] = SCHEMA["required"] + ["evidencias"]
+
+# Campos que o revisor de copy pode mudar; o resto e travado pelo codigo.
+CAMPOS_TEXTO = ("diagnostico", "posicionamento", "direcao_sugerida", "carteira_atual")
+
+_CRITERIOS = {
+    "confiabilidade_factual": 25, "personalizacao_estrategica": 20, "qualidade_evidencias": 15,
+    "relevancia_comercial": 15, "qualidade_copy": 10, "consistencia_estrategica": 10, "compatibilidade_tecnica": 5,
+}
+CRITERIOS = _CRITERIOS
+
+SCHEMA_AUDITORIA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["status", "pontuacao_total", "pontuacao", "falhas_criticas", "sugestoes",
+                 "teste_troca_de_nome", "precisa_nova_pesquisa"],
+    "properties": {
+        "status": {"type": "string", "enum": ["aprovado", "aprovado_com_sugestoes", "requer_revisao", "reprovado"]},
+        "pontuacao_total": {"type": "integer", "minimum": 0, "maximum": 100},
+        "pontuacao": {"type": "object", "additionalProperties": False, "required": list(_CRITERIOS),
+                      "properties": {k: {"type": "integer", "minimum": 0, "maximum": v} for k, v in _CRITERIOS.items()}},
+        "falhas_criticas": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 300}},
+        "sugestoes": {"type": "array", "maxItems": 12, "items": {
+            "type": "object", "additionalProperties": False, "required": ["campo", "tipo", "problema", "sugestao"],
+            "properties": {
+                "campo": {"type": "string", "maxLength": 60},
+                "tipo": {"type": "string", "enum": ["copy", "personalizacao", "evidencia", "fato"]},
+                "problema": {"type": "string", "maxLength": 300},
+                "sugestao": {"type": "string", "maxLength": 300},
+            }}},
+        "teste_troca_de_nome": {"type": "string", "maxLength": 400},
+        "precisa_nova_pesquisa": {"type": "boolean"},
     },
 }

@@ -1,14 +1,19 @@
-"""Mapa de Oportunidades: do lead do Cold Call ao PDF anexado, pela assinatura do Claude.
+"""Mapa de Oportunidades (NG Intelligence V2): do lead do Cold Call ao PDF anexado, pela assinatura do Claude.
 
 Comandos (o bot "mapa" do Hermes chama estes):
-    py -I mapa.py buscar "KRV"              lista os leads que batem com o texto
-    py -I mapa.py gerar "KRV" [--enviar]    pesquisa + PDF; --enviar manda o PDF no Telegram pra revisao
-    py -I mapa.py refazer "KRV" [--enviar]  gera o PDF de novo a partir do dados.json salvo (depois de corrigir)
-    py -I mapa.py anexar "KRV"              guarda o ultimo PDF no lead do CRM (vai anexo no "Mandar e-mail")
+    py -I mapa.py buscar "KRV"                     lista os leads que batem com o texto
+    py -I mapa.py gerar "KRV" [--enviar]           pesquisa + validacao + auditoria (+ revisao) + PDF
+    py -I mapa.py refazer "KRV" [--enviar] [--forcar] [--sem-auditoria]
+                                                   valida, audita e gera o PDF de novo a partir do dados.json salvo
+    py -I mapa.py anexar "KRV" [--forcar]          guarda o ultimo PDF aprovado no lead do CRM
 
-"KRV" pode ser o id do lead ou um pedaco do nome; se bater mais de um, o comando lista e para.
-Nada e anexado sem o Yuri revisar: gerar so manda pra ele; anexar e outro passo.
-Arquivos em E:\\Projetos\\Grupo NG\\MAPAS (nada no disco C:).
+Etapas do gerar:
+  1. Agente 1 (pesquisador V2): claude -p so com WebSearch/WebFetch, prompts/pesquisador_v2.md.
+  2. Validacao deterministica (validacao.py): schema, limites, datas, notas do CRM, vazamento, fontes.
+  3. Agente 2 (auditor, NG Quality Score): prompts/auditor.md, ate 3 fontes conferidas.
+  4. Revisao direcionada de copy (prompts/revisor.md), no maximo MAPA_MAX_REVISOES vezes (padrao 2).
+  5. Falha critica bloqueia o PDF. Sem falha critica, gera o PDF e manda pro Yuri revisar.
+Cada execucao fica em _execucoes.jsonl (tempo, tokens, buscas, auditoria, erro por etapa).
 """
 import argparse
 import json
@@ -16,22 +21,35 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI))
+import auditoria  # noqa: E402
 import crm  # noqa: E402
 import pesquisa  # noqa: E402
 import render  # noqa: E402
+import validacao  # noqa: E402
+from claude_cli import ErroEtapa  # noqa: E402
 
 SAIDA = Path(os.environ.get("MAPA_SAIDA", r"E:\Projetos\Grupo NG\MAPAS"))
 INDICE = SAIDA / "_indice.json"
+EXECUCOES = SAIDA / "_execucoes.jsonl"
+CACHE = SAIDA / "_cache_mercado"
+CACHE_DIAS = int(os.environ.get("MAPA_CACHE_DIAS", "30"))
+MAX_REVISOES = int(os.environ.get("MAPA_MAX_REVISOES", "2"))
 HERMES = Path(os.environ.get("HERMES_EXE", Path.home() / "AppData/Local/hermes/bin/hermes.exe"))
 PERFIL = os.environ.get("MAPA_PERFIL", "mapa")
 DESTINO = os.environ.get("MAPA_DESTINO", "telegram:1016304725")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+APROVADOS = ("aprovado", "aprovado_com_sugestoes")
+NOMES_CRITERIOS = {"confiabilidade_factual": "Confiabilidade", "personalizacao_estrategica": "Personalização",
+                   "qualidade_evidencias": "Evidências", "relevancia_comercial": "Relevância",
+                   "qualidade_copy": "Copy", "consistencia_estrategica": "Consistência",
+                   "compatibilidade_tecnica": "Técnica"}
 
 
 def slug(txt: str) -> str:
@@ -43,35 +61,71 @@ def log(msg: str):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
-def ler_indice() -> dict:
+def ler_json(arq: Path, padrao):
     try:
-        return json.loads(INDICE.read_text(encoding="utf-8"))
+        return json.loads(arq.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+        return padrao
 
 
-def gravar_indice(ind: dict):
-    SAIDA.mkdir(parents=True, exist_ok=True)
-    INDICE.write_text(json.dumps(ind, ensure_ascii=False, indent=1), encoding="utf-8")
+def gravar_json(arq: Path, obj):
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    arq.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def resolver(alvo: str) -> dict:
-    """Id ou pedaco do nome -> um lead. Varios: lista e para (o bot pergunta qual)."""
-    if UUID.match(alvo.strip()):
-        return {"id": alvo.strip()}
-    achados = crm.buscar(alvo)
-    if not achados:
-        raise SystemExit(json.dumps({"erro": f"nenhum lead do Cold Call com '{alvo}' no nome"}, ensure_ascii=False))
-    if len(achados) > 1:
-        # o mesmo escritorio duplicado: fica o que tem decisor ou conversa mais recente
-        nomes = {re.sub(r"\W+", "", a["nome"].lower())[:25] for a in achados}
-        if len(nomes) == 1:
-            achados.sort(key=lambda a: (bool(a["decisor"]), a["ultima_interacao"] or ""), reverse=True)
-            return achados[0]
-        raise SystemExit(json.dumps({"erro": "mais de um lead bate; diga qual", "opcoes": achados}, ensure_ascii=False))
-    return achados[0]
+def outros_prospects(lead_id: str) -> list:
+    """Empresa e cidade dos outros Mapas, pra validacao cacar vazamento entre prospects."""
+    saida = []
+    for lid, reg in ler_json(INDICE, {}).items():
+        if lid == lead_id:
+            continue
+        cidade = reg.get("cidade") or ler_json(Path(reg.get("pasta", "")) / "dados.json", {}).get("prospect", {}).get("cidade")
+        saida.append({"empresa": reg.get("empresa"), "cidade": cidade})
+    return saida
 
 
+# ------------------------------------------------------------------ cache de mercado
+def _arq_cache(cidade, uf) -> Path:
+    return CACHE / f"{uf.lower()}_{slug(cidade).lower()}.json"
+
+
+def ler_cache(cidade, uf):
+    c = ler_json(_arq_cache(cidade, uf), None)
+    if not c:
+        return None
+    if datetime.now() - datetime.fromisoformat(c["coletado_em"]) > timedelta(days=CACHE_DIAS):
+        return None
+    return c
+
+
+def gravar_cache(d: dict, anterior):
+    m = d["mercado"]
+    if not m.get("fonte") or m.get("estabelecimentos_ativos") is None:
+        return
+    p = d["prospect"]
+    mesma_base = anterior and anterior["mercado"].get("data_base") == m.get("data_base")
+    atividades = {a["nome"]: a for a in (anterior or {}).get("atividades", [])} if mesma_base else {}
+    for s in d["segmentos"]:
+        if s["total"] is not None:
+            atividades[s["nome"]] = {"nome": s["nome"], "total": s["total"]}
+    gravar_json(_arq_cache(p["cidade"], p["uf"]), {
+        "cidade": p["cidade"], "uf": p["uf"], "mercado": m,
+        "fonte_segmentos": d.get("fonte_segmentos") or m["fonte"],
+        "atividades": list(atividades.values()),
+        "coletado_em": anterior["coletado_em"] if mesma_base else datetime.now().isoformat(timespec="seconds"),
+    })
+
+
+def usar_cache(d: dict, cache, rel: dict):
+    """Mesma fonte e mesma data-base: os numeros do mercado ficam iguais aos do cache."""
+    if cache and d["mercado"].get("data_base") == cache["mercado"].get("data_base") \
+            and validacao.dominio(d["mercado"].get("fonte")) == validacao.dominio(cache["mercado"].get("fonte")):
+        if d["mercado"] != cache["mercado"]:
+            d["mercado"] = cache["mercado"]
+            rel["corrigidos"].append("mercado: mantive os números do cache (mesma fonte e data-base)")
+
+
+# ------------------------------------------------------------------ telegram
 def hermes_send(texto: str):
     r = subprocess.run([str(HERMES), "-p", PERFIL, "send", "--to", DESTINO, "--quiet", texto],
                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
@@ -80,9 +134,8 @@ def hermes_send(texto: str):
 
 
 def enviar_pdf(pdf: Path, legenda: str):
-    """Manda o PDF direto pela API do Telegram, com o token do perfil do bot.
-    O `hermes send MEDIA:` desiste antes do upload de ~2 MB acabar, acusa erro e o
-    arquivo chega mesmo assim (e repetido em cada nova tentativa)."""
+    """PDF direto pela API do Telegram com o token do perfil. O `hermes send MEDIA:` desiste
+    antes do upload de ~2 MB acabar, acusa erro e o arquivo chega repetido."""
     import urllib.request
     import uuid
     env = HERMES.parent.parent / "profiles" / PERFIL / ".env"
@@ -103,43 +156,184 @@ def enviar_pdf(pdf: Path, legenda: str):
             raise RuntimeError("Telegram recusou o PDF")
 
 
-def mensagem_revisao(dados: dict, meta: dict, rel: dict) -> str:
+def _linha_score(aud) -> str:
+    if not aud:
+        return "Sem auditoria."
+    st = aud["status"].replace("_", " ")
+    crit = " · ".join(f"{NOMES_CRITERIOS[k]} {v}/{auditoria.CRITERIOS[k]}" for k, v in aud["pontuacao"].items())
+    return f"NG Quality Score: {aud['pontuacao_total']}/100, {st}\n{crit}"
+
+
+def mensagem(dados, ex, aud, val, pdf_ok: bool) -> str:
     p = dados["prospect"]
-    linhas = [f"📄 Mapa da {p['empresa']} ({p['cidade']}/{p['uf']})"]
-    if meta:
-        linhas.append(f"Pesquisa: {round(meta['segundos'] / 60, 1)} min pela assinatura ({meta['modelo']}).")
-    concorr = ", ".join(c["nome_curto"] for c in dados["concorrentes"]) or "nenhum"
-    linhas.append(f"Concorrentes: {concorr}.")
+    etapas = {e["agente"]: e for e in ex["etapas"]}
+    pq = etapas.get("pesquisador_v2")
+    if pdf_ok:
+        linhas = [f"📄 Mapa da {p['empresa']} ({p['cidade']}/{p['uf']})", _linha_score(aud)]
+    else:
+        linhas = [f"⛔ Mapa da {p['empresa']} NÃO foi gerado: falha crítica.", _linha_score(aud)]
+        falhas = (aud or {}).get("falhas_criticas", []) + val.get("criticos", [])
+        linhas += ["", "Falhas críticas:"] + [f"• {f}" for f in falhas[:6]]
+    tempo = f"{round(ex['totais']['segundos'] / 60, 1)} min no total"
+    if pq:
+        tempo += f"; pesquisa com {pq['buscas']} buscas e {pq['paginas']} páginas"
+    if ex["revisoes"]:
+        tempo += f"; {ex['revisoes']} revisão(ões) de texto"
+    linhas.append(tempo + ".")
+    linhas.append(f"Concorrentes: {', '.join(c['nome_curto'] for c in dados['concorrentes']) or 'nenhum'}.")
     linhas.append(f"Segmentos: {', '.join(s['nome'] for s in dados['segmentos']) or 'nenhum'}.")
-    if not rel["ok"]:
-        linhas.append("⚠️ Conferência do PDF achou problema: " + "; ".join(rel["estouros"] + rel["placeholders"])[:300])
+    sug = [s for s in (aud or {}).get("sugestoes", []) if pdf_ok]
+    if sug:
+        linhas += ["", "Sugestões do auditor:"] + [f"• {s['campo']}: {s['sugestao']}" for s in sug[:3]]
     lac = dados.get("lacunas") or []
     if lac:
-        linhas.append("\nO que não deu pra confirmar:")
-        linhas += [f"• {x}" for x in lac[:6]]
-        if len(lac) > 6:
-            linhas.append(f"• e mais {len(lac) - 6} (no dados.json)")
-    linhas.append('\nConfira o PDF. Pra pôr no lead, responda "anexar". Pra corrigir, me diga o quê.')
-    return "\n".join(linhas)
+        linhas += ["", "O que não deu pra confirmar:"] + [f"• {x}" for x in lac[:5]]
+        if len(lac) > 5:
+            linhas.append(f"• e mais {len(lac) - 5} (no dados.json)")
+    if pdf_ok:
+        linhas.append('\nConfira o PDF. Pra pôr no lead, responda "anexar". Pra corrigir, me diga o quê.')
+    else:
+        linhas.append("\nMe diga a correção (eu ajusto e refaço) ou peça uma nova pesquisa.")
+    texto = "\n".join(linhas)
+    return texto[:3900]
 
 
-def renderizar(lead_id: str, pasta: Path, dados: dict, meta: dict, enviar: bool) -> dict:
+# ------------------------------------------------------------------ registro de execucao
+def nova_execucao(cmd: str, lead_id: str) -> dict:
+    return {"id": datetime.now().strftime("%Y%m%d-%H%M%S"), "comando": cmd, "lead_id": lead_id,
+            "inicio": datetime.now().isoformat(timespec="seconds"), "etapas": [], "revisoes": 0,
+            "validacao": None, "auditoria": None, "render": None, "resultado": None, "erro": None}
+
+
+def registrar(ex: dict, meta: dict):
+    ex["etapas"].append({k: meta.get(k) for k in ("agente", "segundos", "tokens_entrada", "tokens_saida",
+                                                   "custo_lista_usd", "turnos", "buscas", "paginas")})
+
+
+def fechar_execucao(ex: dict):
+    ex["fim"] = datetime.now().isoformat(timespec="seconds")
+    et = ex["etapas"]
+    ex["totais"] = {
+        "segundos": round((datetime.fromisoformat(ex["fim"]) - datetime.fromisoformat(ex["inicio"])).total_seconds()),
+        "tokens_entrada": sum(e.get("tokens_entrada") or 0 for e in et),
+        "tokens_saida": sum(e.get("tokens_saida") or 0 for e in et),
+        "custo_lista_usd": round(sum(e.get("custo_lista_usd") or 0 for e in et), 4),
+        "buscas": sum(e.get("buscas") or 0 for e in et),
+        "paginas": sum(e.get("paginas") or 0 for e in et),
+    }
+    SAIDA.mkdir(parents=True, exist_ok=True)
+    with EXECUCOES.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(ex, ensure_ascii=False) + "\n")
+
+
+# ------------------------------------------------------------------ nucleo
+def resolver(alvo: str) -> dict:
+    """Id ou pedaco do nome -> um lead. Varios: lista e para (o bot pergunta qual)."""
+    if UUID.match(alvo.strip()):
+        return {"id": alvo.strip()}
+    achados = crm.buscar(alvo)
+    if not achados:
+        raise SystemExit(json.dumps({"erro": f"nenhum lead do Cold Call com '{alvo}' no nome"}, ensure_ascii=False))
+    if len(achados) > 1:
+        nomes = {re.sub(r"\W+", "", a["nome"].lower())[:25] for a in achados}
+        if len(nomes) == 1:  # o mesmo escritorio duplicado: fica o que tem decisor ou conversa mais recente
+            achados.sort(key=lambda a: (bool(a["decisor"]), a["ultima_interacao"] or ""), reverse=True)
+            return achados[0]
+        raise SystemExit(json.dumps({"erro": "mais de um lead bate; diga qual", "opcoes": achados}, ensure_ascii=False))
+    return achados[0]
+
+
+def validar_auditar(dados, contexto, ex, meta_pesquisa, lead_id, *, com_auditoria=True, revisar=True,
+                    exigir_evidencias=True, cache=None):
+    """Validacao + auditoria + ate MAX_REVISOES revisoes de texto. Devolve (dados, val, aud, rodadas)."""
+    urls = meta_pesquisa.get("urls_abertas", []) if meta_pesquisa else []
+    outros = outros_prospects(lead_id)
+    dados, val = validacao.validar(dados, contexto, urls_abertas=urls, outros_prospects=outros,
+                                   exigir_evidencias=exigir_evidencias)
+    usar_cache(dados, cache, val)
+    auditorias = []
+    aud = None
+    if com_auditoria and not any(c.startswith("schema:") for c in val["criticos"]):
+        r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log)
+        registrar(ex, r["meta"])
+        aud = r["auditoria"]
+        auditorias.append(aud)
+        while revisar and auditoria.precisa_revisao(aud) and ex["revisoes"] < MAX_REVISOES:
+            rv = auditoria.revisar(dados, contexto, aud, log=log)
+            registrar(ex, rv["meta"])
+            ex["revisoes"] += 1
+            if not rv["meta"]["campos_mudados"]:
+                break
+            dados, val = validacao.validar(rv["dados"], contexto, urls_abertas=urls, outros_prospects=outros,
+                                           exigir_evidencias=exigir_evidencias)
+            r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log)
+            registrar(ex, r["meta"])
+            aud = r["auditoria"]
+            auditorias.append(aud)
+    return dados, val, aud, auditorias
+
+
+def concluir(lead_id, pasta, dados, val, aud, auditorias, ex, a, forcar=False) -> dict:
+    """Grava os arquivos da execucao e gera o PDF se nada estiver bloqueado (ou se o Yuri forcou)."""
+    gravar_json(pasta / "dados.json", dados)
+    gravar_json(pasta / "validacao.json", val)
+    if auditorias:
+        gravar_json(pasta / "auditoria.json", auditorias)
+    bloqueado = bool(val["criticos"]) or bool(aud and aud["bloqueado"])
+    ex["validacao"] = {k: len(v) for k, v in val.items()}
+    if aud:
+        ex["auditoria"] = {k: aud[k] for k in ("pontuacao_total", "status", "pontuacao", "falhas_criticas")}
     p = dados["prospect"]
-    pdf = pasta / f"NG_Mapa_de_Oportunidades_{slug(p['empresa_curta'])}.pdf"
-    log("gerando o PDF...")
-    rel = render.gerar(dados, pdf, previa=True)
-    pdf.with_suffix(".html").unlink(missing_ok=True)
-    ind = ler_indice()
-    ind[lead_id] = {"empresa": p["empresa"], "pasta": str(pasta), "pdf": str(pdf),
-                    "gerado_em": datetime.now().isoformat(timespec="seconds"), "ok": rel["ok"],
-                    "anexado_em": None}
-    gravar_indice(ind)
-    if enviar:
-        hermes_send(mensagem_revisao(dados, meta, rel))
-        enviar_pdf(pdf, f"Mapa da {p['empresa']} para revisar")
-        log("PDF enviado no Telegram pra revisão")
-    return {"lead_id": lead_id, "pdf": str(pdf), "ok": rel["ok"], "estouros": rel["estouros"],
-            "lacunas": dados.get("lacunas", [])}
+    ind = ler_json(INDICE, {})
+    reg = {"empresa": p["empresa"], "cidade": p["cidade"], "uf": p["uf"], "pasta": str(pasta),
+           "gerado_em": datetime.now().isoformat(timespec="seconds"),
+           "status": aud["status"] if aud else "sem_auditoria", "pontuacao": aud["pontuacao_total"] if aud else None,
+           "bloqueado": bloqueado, "forcado": bool(forcar and bloqueado), "pdf": None, "ok": False, "anexado_em": None}
+    pdf_ok = False
+    if bloqueado and not forcar:
+        ex["resultado"] = "bloqueado"
+        ex["erro"] = {"tipo": "analise", "msg": "; ".join(((aud or {}).get("falhas_criticas") or []) + val["criticos"])[:600]}
+        log("falha crítica: PDF não gerado")
+    else:
+        pdf = pasta / f"NG_Mapa_de_Oportunidades_{slug(p['empresa_curta'])}.pdf"
+        log("gerando o PDF...")
+        try:
+            rel = render.gerar(dados, pdf, previa=True)
+        except Exception as e:  # noqa: BLE001
+            raise ErroEtapa("renderizacao", f"{type(e).__name__}: {e}") from None
+        pdf.with_suffix(".html").unlink(missing_ok=True)
+        ex["render"] = {"ok": rel["ok"], "estouros": rel["estouros"], "mb": rel["mb"]}
+        if not rel["ok"]:
+            raise ErroEtapa("renderizacao", "conferência do PDF falhou: " + "; ".join(rel["estouros"] + rel["placeholders"])[:400])
+        reg.update({"pdf": str(pdf), "ok": True})
+        ex["resultado"] = "pdf"
+        pdf_ok = True
+    ind[lead_id] = reg
+    gravar_json(INDICE, ind)
+    fechar_execucao(ex)
+    if a.enviar:
+        hermes_send(mensagem(dados, ex, aud, val, pdf_ok))
+        if pdf_ok:
+            enviar_pdf(Path(reg["pdf"]), f"Mapa da {p['empresa']} para revisar")
+            log("PDF enviado no Telegram pra revisão")
+    return {"lead_id": lead_id, "pdf": reg["pdf"], "status": reg["status"], "pontuacao": reg["pontuacao"],
+            "bloqueado": bloqueado, "forcado": reg["forcado"], "criticos": val["criticos"] + ((aud or {}).get("falhas_criticas") or []),
+            "avisos": val["avisos"], "lacunas": dados.get("lacunas", []), "pasta": str(pasta)}
+
+
+def _falhou(ex: dict, e: Exception, a):
+    tipo = getattr(e, "tipo", None) or "pesquisa"
+    ex["resultado"] = "erro"
+    ex["erro"] = {"tipo": tipo, "msg": str(e)[:600]}
+    fechar_execucao(ex)
+    nomes = {"pesquisa": "na pesquisa", "analise": "na análise/auditoria", "renderizacao": "na montagem do PDF"}
+    if getattr(a, "enviar", False):
+        try:
+            hermes_send(f"⚠️ O Mapa travou {nomes.get(tipo, '')}: {str(e)[:300]}")
+        except Exception:  # noqa: BLE001
+            pass
+    print(json.dumps({"erro": str(e)[:600], "tipo": tipo}, ensure_ascii=False))
+    sys.exit(1)
 
 
 def cmd_buscar(a):
@@ -148,40 +342,75 @@ def cmd_buscar(a):
 
 def cmd_gerar(a):
     lead = resolver(a.alvo)
-    ctx_crm = crm.contexto(lead["id"])
-    l = ctx_crm["lead"]
-    log(f"lead: {l['nome']}")
-    contexto = pesquisa.montar_contexto(l, ctx_crm["candidatos"])
-    res = pesquisa.pesquisar(contexto, log=log)
-    dados, meta = res["dados"], res["meta"]
-    pasta = SAIDA / f"{slug(dados['prospect']['empresa'])}_{l['id'][:8]}" / datetime.now().strftime("%Y-%m-%d_%H%M")
-    pasta.mkdir(parents=True, exist_ok=True)
-    (pasta / "dados.json").write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
-    (pasta / "pesquisa_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(json.dumps(renderizar(l["id"], pasta, dados, meta, a.enviar), ensure_ascii=False, indent=1))
+    ex = nova_execucao("gerar", lead["id"])
+    try:
+        ctx_crm = crm.contexto(lead["id"])
+        l = ctx_crm["lead"]
+        log(f"lead: {l['nome']}")
+        contexto = pesquisa.montar_contexto(l, ctx_crm["candidatos"])
+        cl = contexto["lead"]
+        cache = ler_cache(cl.get("cidade") or "", cl.get("uf") or "") if cl.get("cidade") and cl.get("uf") else None
+        try:
+            res = pesquisa.pesquisar(contexto, cache_mercado=cache, log=log)
+        except ValueError as e:
+            raise ErroEtapa("pesquisa", str(e)) from None
+        dados, meta = res["dados"], res["meta"]
+        registrar(ex, meta)
+        ex["empresa"] = dados["prospect"]["empresa"]
+        pasta = SAIDA / f"{slug(dados['prospect']['empresa'])}_{l['id'][:8]}" / datetime.now().strftime("%Y-%m-%d_%H%M")
+        pasta.mkdir(parents=True, exist_ok=True)
+        gravar_json(pasta / "pesquisa_original.json", dados)
+        gravar_json(pasta / "pesquisa_meta.json", meta)
+        dados, val, aud, auditorias = validar_auditar(dados, contexto, ex, meta, l["id"], cache=cache)
+        gravar_json(pasta / "contexto.json", contexto)
+        if not val["criticos"]:
+            gravar_cache(dados, cache)
+        out = concluir(l["id"], pasta, dados, val, aud, auditorias, ex, a)
+    except (ErroEtapa, RuntimeError, OSError) as e:
+        _falhou(ex, e, a)
+        return
+    print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
 def cmd_refazer(a):
     lead = resolver(a.alvo)
-    reg = ler_indice().get(lead["id"])
+    reg = ler_json(INDICE, {}).get(lead["id"])
     if not reg:
         raise SystemExit(json.dumps({"erro": "esse lead ainda não tem Mapa gerado; use gerar"}, ensure_ascii=False))
-    pasta = Path(reg["pasta"])
-    dados = json.loads((pasta / "dados.json").read_text(encoding="utf-8"))
-    print(json.dumps(renderizar(lead["id"], pasta, dados, {}, a.enviar), ensure_ascii=False, indent=1))
+    ex = nova_execucao("refazer", lead["id"])
+    try:
+        pasta = Path(reg["pasta"])
+        dados = json.loads((pasta / "dados.json").read_text(encoding="utf-8"))
+        contexto = ler_json(pasta / "contexto.json", None)
+        if contexto is None:  # Mapa antigo, de antes da V2: busca o contexto de novo no CRM
+            c = crm.contexto(lead["id"])
+            contexto = pesquisa.montar_contexto(c["lead"], c["candidatos"])
+        meta = ler_json(pasta / "pesquisa_meta.json", {})
+        ex["empresa"] = dados["prospect"]["empresa"]
+        dados, val, aud, auditorias = validar_auditar(
+            dados, contexto, ex, meta, lead["id"], com_auditoria=not a.sem_auditoria, revisar=False,
+            exigir_evidencias="evidencias" in dados)
+        out = concluir(lead["id"], pasta, dados, val, aud, auditorias, ex, a, forcar=a.forcar)
+    except (ErroEtapa, RuntimeError, OSError) as e:
+        _falhou(ex, e, a)
+        return
+    print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
 def cmd_anexar(a):
     lead = resolver(a.alvo)
-    ind = ler_indice()
+    ind = ler_json(INDICE, {})
     reg = ind.get(lead["id"])
-    if not reg or not Path(reg["pdf"]).exists():
+    if not reg or not reg.get("pdf") or not Path(reg["pdf"]).exists():
         raise SystemExit(json.dumps({"erro": "não achei o PDF desse lead; gere de novo"}, ensure_ascii=False))
-    if not reg.get("ok"):
-        raise SystemExit(json.dumps({"erro": "a conferência do PDF achou problema; refaça antes de anexar"}, ensure_ascii=False))
+    liberado = reg.get("ok") and (reg.get("status") in APROVADOS or reg.get("forcado")
+                                  or (reg.get("status") is None and not reg.get("bloqueado")))
+    if not liberado and not a.forcar:
+        raise SystemExit(json.dumps({"erro": f"o Mapa está '{reg.get('status')}' ({reg.get('pontuacao')}/100); "
+                                             "corrija e refaça, ou anexe com --forcar se o Yuri mandar"}, ensure_ascii=False))
     res = crm.anexar(lead["id"], Path(reg["pdf"]), resumo=f"Mapa de Oportunidades gerado em {reg['gerado_em'][:10]}")
     reg["anexado_em"] = datetime.now().isoformat(timespec="seconds")
-    gravar_indice(ind)
+    gravar_json(INDICE, ind)
     print(json.dumps({"ok": True, "empresa": reg["empresa"], "arquivo": res["mapa"]["arquivo"]}, ensure_ascii=False))
 
 
@@ -192,10 +421,20 @@ def main():
         s = sub.add_parser(nome)
         s.add_argument("alvo")
         if nome in ("gerar", "refazer"):
-            s.add_argument("--enviar", action="store_true", help="manda o PDF no Telegram pra revisao")
+            s.add_argument("--enviar", action="store_true", help="manda o resumo e o PDF no Telegram")
+        if nome in ("refazer", "anexar"):
+            s.add_argument("--forcar", action="store_true", help="so quando o Yuri mandar explicitamente")
+        if nome == "refazer":
+            s.add_argument("--sem-auditoria", action="store_true", help="pula o auditor (so validacao e PDF)")
         s.set_defaults(fn=fn)
     a = ap.parse_args()
-    a.fn(a)
+    try:
+        a.fn(a)
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        sys.exit(1)
 
 
 if __name__ == "__main__":

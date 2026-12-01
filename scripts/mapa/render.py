@@ -109,7 +109,7 @@ def pagina_capa(d) -> str:
   <h1>Mapa de<br>Oportunidades<br>Comerciais {d['ano']}</h1>
   <div class="traco" style="left:60px;top:438px"></div>
   <p class="sub">Estudo estratégico para escritórios contábeis</p>
-  <div class="pilula fit-linha">Preparado para: <b>{e(p['empresa'])}</b></div>
+  <div class="pilula fit">Preparado para: <b>{e(p['empresa'])}</b></div>
 </section>"""
 
 
@@ -128,7 +128,7 @@ def pagina_diagnostico(d) -> str:
         linhas.append(("Site", link(dominio(p["site"]), p["site"])))
     if p["decisor"]:
         linhas.append(("Responsável", e(p["decisor"])))
-    info = "".join(f'<div class="linha"><div class="rotulo">{e(k)}</div><div class="valor fit-linha">{v}</div></div>'
+    info = "".join(f'<div class="linha"><div class="rotulo">{e(k)}</div><div class="valor fit">{v}</div></div>'
                    for k, v in linhas)
 
     achados = [("Presença digital", dg["presenca_digital"]), ("Concorrência local", dg["concorrencia"]),
@@ -296,7 +296,7 @@ a{{color:inherit;text-decoration:none}}
 .capa h1{{position:absolute;left:58px;top:188px;margin:0;font-family:Montserrat;font-weight:700;font-size:68px;line-height:1.07;letter-spacing:-.6px;color:#1c2a5c}}
 .capa .traco{{width:80px;height:3px}}
 .capa .sub{{position:absolute;left:60px;top:462px;margin:0;font-family:Montserrat;font-weight:500;font-size:28.5px;color:#1c2a5c}}
-.capa .pilula{{position:absolute;left:50px;top:541px;max-width:650px;height:56px;padding:0 26px;border-radius:8px;background:var(--pilula);font-family:Montserrat;font-weight:500;font-size:24px;line-height:56px;white-space:nowrap;overflow:hidden;color:#1c2a5c}}
+.capa .pilula{{position:absolute;left:50px;top:541px;max-width:650px;min-height:56px;max-height:100px;padding:12px 26px;border-radius:8px;background:var(--pilula);font-family:Montserrat;font-weight:500;font-size:24px;line-height:32px;overflow:hidden;color:#1c2a5c}}
 .capa .pilula b{{font-weight:700}}
 /* diagnostico */
 .secao-esq{{position:absolute;left:50px;top:110px;font-weight:700;font-size:23px}}
@@ -305,7 +305,7 @@ a{{color:inherit;text-decoration:none}}
 .info .linha{{padding:4px 0 5px;border-bottom:1.5px solid #e2d8d1;flex:1;display:flex;flex-direction:column;justify-content:center}}
 .info .linha:last-child{{border-bottom:0}}
 .info .rotulo{{font-weight:700;font-size:12.3px;color:var(--cinza);text-transform:uppercase;letter-spacing:.2px}}
-.info .valor{{font-weight:700;font-size:20px;line-height:1.2;white-space:nowrap;overflow:hidden}}
+.info .valor{{font-weight:700;font-size:20px;line-height:1.2;max-height:2.4em;overflow:hidden}}
 .achados{{position:absolute;left:525px;top:285px;width:726px;height:278px;display:grid;grid-template-columns:352px 360px;grid-template-rows:133px 133px;gap:12px 14px}}
 .achado{{background:#f2e8e2;border-radius:14px;padding:16px 18px 10px 19px;overflow:hidden}}
 .achado h3{{margin:0 0 8px;font-weight:700;font-size:24.5px}}
