@@ -243,38 +243,58 @@ def resolver(alvo: str) -> dict:
     return achados[0]
 
 
+def _sem_progresso(pct, etapa):
+    pass
+
+
 def validar_auditar(dados, contexto, ex, meta_pesquisa, lead_id, *, com_auditoria=True, revisar=True,
-                    exigir_evidencias=True, cache=None):
-    """Validacao + auditoria + ate MAX_REVISOES revisoes de texto. Devolve (dados, val, aud, rodadas)."""
+                    exigir_evidencias=True, cache=None, prog=_sem_progresso):
+    """Validacao + auditoria + ate MAX_REVISOES revisoes de texto. Devolve (dados, val, aud, auditorias)."""
     urls = meta_pesquisa.get("urls_abertas", []) if meta_pesquisa else []
     outros = outros_prospects(lead_id)
+    prog(56, "Validando os dados")
     dados, val = validacao.validar(dados, contexto, urls_abertas=urls, outros_prospects=outros,
                                    exigir_evidencias=exigir_evidencias)
     usar_cache(dados, cache, val)
     auditorias = []
     aud = None
-    if com_auditoria and not any(c.startswith("schema:") for c in val["criticos"]):
-        r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log)
+
+    def auditar(base):
+        n = {"fontes": 0}
+
+        def ev(nome, alvo):
+            n["fontes"] += 1
+            prog(min(base + 14, base + 4 * n["fontes"]), f"Auditoria conferindo fontes ({n['fontes']})")
+        prog(base, "Auditoria (NG Quality Score)")
+        r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log, ao_evento=ev)
         registrar(ex, r["meta"])
-        aud = r["auditoria"]
-        auditorias.append(aud)
+        auditorias.append(r["auditoria"])
+        return r["auditoria"]
+
+    if com_auditoria and not any(c.startswith("schema:") for c in val["criticos"]):
+        aud = auditar(60)
         while revisar and auditoria.precisa_revisao(aud) and ex["revisoes"] < MAX_REVISOES:
+            prog(78, f"Revisando o texto (rodada {ex['revisoes'] + 1}), nota {aud['pontuacao_total']}/100")
             rv = auditoria.revisar(dados, contexto, aud, log=log)
             registrar(ex, rv["meta"])
             ex["revisoes"] += 1
             if not rv["meta"]["campos_mudados"]:
                 break
+            antes = aud["pontuacao_total"]
             dados, val = validacao.validar(rv["dados"], contexto, urls_abertas=urls, outros_prospects=outros,
                                            exigir_evidencias=exigir_evidencias)
-            r = auditoria.auditar(dados, contexto, val, meta_pesquisa or {}, log=log)
-            registrar(ex, r["meta"])
-            aud = r["auditoria"]
-            auditorias.append(aud)
+            aud = auditar(82)
+            # Medido na KRV (30/11): 2 revisoes, 8 min, nota de 81 para 82. Se nao subiu 3 pontos, para.
+            if aud["pontuacao_total"] - antes < 3:
+                log(f"revisão subiu só {aud['pontuacao_total'] - antes} ponto(s): parando aqui")
+                break
     return dados, val, aud, auditorias
 
 
-def concluir(lead_id, pasta, dados, val, aud, auditorias, ex, a, forcar=False) -> dict:
-    """Grava os arquivos da execucao e gera o PDF se nada estiver bloqueado (ou se o Yuri forcou)."""
+def concluir(lead_id, pasta, dados, val, aud, auditorias, ex, *, enviar=False, forcar=False, subir_crm=False,
+             prog=_sem_progresso) -> dict:
+    """Grava os arquivos, gera o PDF se nada estiver bloqueado (ou se o Yuri forcou) e,
+    no pedido feito pelo CRM (subir_crm), sobe o PDF pro Storage e, se aprovado, poe no lead."""
     gravar_json(pasta / "dados.json", dados)
     gravar_json(pasta / "validacao.json", val)
     if auditorias:
@@ -289,13 +309,14 @@ def concluir(lead_id, pasta, dados, val, aud, auditorias, ex, a, forcar=False) -
            "gerado_em": datetime.now().isoformat(timespec="seconds"),
            "status": aud["status"] if aud else "sem_auditoria", "pontuacao": aud["pontuacao_total"] if aud else None,
            "bloqueado": bloqueado, "forcado": bool(forcar and bloqueado), "pdf": None, "ok": False, "anexado_em": None}
-    pdf_ok = False
+    pdf_ok, mapa_crm = False, None
     if bloqueado and not forcar:
         ex["resultado"] = "bloqueado"
         ex["erro"] = {"tipo": "analise", "msg": "; ".join(((aud or {}).get("falhas_criticas") or []) + val["criticos"])[:600]}
         log("falha crítica: PDF não gerado")
     else:
         pdf = pasta / f"NG_Mapa_de_Oportunidades_{slug(p['empresa_curta'])}.pdf"
+        prog(90, "Montando o PDF")
         log("gerando o PDF...")
         try:
             rel = render.gerar(dados, pdf, previa=True)
@@ -308,50 +329,73 @@ def concluir(lead_id, pasta, dados, val, aud, auditorias, ex, a, forcar=False) -
         reg.update({"pdf": str(pdf), "ok": True})
         ex["resultado"] = "pdf"
         pdf_ok = True
+        if subir_crm:
+            aprovado = reg["status"] in APROVADOS or reg["forcado"]
+            prog(96, "Guardando o PDF no lead" if aprovado else "Guardando o PDF pra sua revisão")
+            res = crm.anexar(lead_id, pdf, resumo=f"Mapa de Oportunidades gerado em {reg['gerado_em'][:10]}",
+                             definir_no_lead=aprovado)
+            mapa_crm = res["mapa"]
+            if aprovado:
+                reg["anexado_em"] = datetime.now().isoformat(timespec="seconds")
     ind[lead_id] = reg
     gravar_json(INDICE, ind)
     fechar_execucao(ex)
-    if a.enviar:
+    if enviar:
         hermes_send(mensagem(dados, ex, aud, val, pdf_ok))
         if pdf_ok:
             enviar_pdf(Path(reg["pdf"]), f"Mapa da {p['empresa']} para revisar")
             log("PDF enviado no Telegram pra revisão")
+    pq = next((e for e in ex["etapas"] if e["agente"] == "pesquisador_v2"), {})
     return {"lead_id": lead_id, "pdf": reg["pdf"], "status": reg["status"], "pontuacao": reg["pontuacao"],
-            "bloqueado": bloqueado, "forcado": reg["forcado"], "criticos": val["criticos"] + ((aud or {}).get("falhas_criticas") or []),
-            "avisos": val["avisos"], "lacunas": dados.get("lacunas", []), "pasta": str(pasta)}
+            "bloqueado": bloqueado, "forcado": reg["forcado"],
+            "criticos": val["criticos"] + ((aud or {}).get("falhas_criticas") or []),
+            "avisos": val["avisos"], "lacunas": dados.get("lacunas", []), "pasta": str(pasta),
+            # resumo pra pagina do CRM
+            "empresa": p["empresa"], "cidade": p["cidade"], "uf": p["uf"],
+            "criterios": (aud or {}).get("pontuacao"), "sugestoes": (aud or {}).get("sugestoes", [])[:6],
+            "teste_troca_de_nome": (aud or {}).get("teste_troca_de_nome"),
+            "concorrentes": [c["nome_curto"] for c in dados["concorrentes"]],
+            "segmentos": [s["nome"] for s in dados["segmentos"]],
+            "mapa_crm": mapa_crm, "no_lead": bool(mapa_crm and reg["anexado_em"]),
+            "revisoes": ex["revisoes"], "totais": ex.get("totais"),
+            "buscas": pq.get("buscas"), "paginas": pq.get("paginas")}
 
 
-def _falhou(ex: dict, e: Exception, a):
+def _falhou(ex: dict, e: Exception, enviar: bool):
     tipo = getattr(e, "tipo", None) or "pesquisa"
     ex["resultado"] = "erro"
     ex["erro"] = {"tipo": tipo, "msg": str(e)[:600]}
     fechar_execucao(ex)
     nomes = {"pesquisa": "na pesquisa", "analise": "na análise/auditoria", "renderizacao": "na montagem do PDF"}
-    if getattr(a, "enviar", False):
+    if enviar:
         try:
             hermes_send(f"⚠️ O Mapa travou {nomes.get(tipo, '')}: {str(e)[:300]}")
         except Exception:  # noqa: BLE001
             pass
-    print(json.dumps({"erro": str(e)[:600], "tipo": tipo}, ensure_ascii=False))
-    sys.exit(1)
+    return {"erro": str(e)[:600], "tipo": tipo}
 
 
-def cmd_buscar(a):
-    print(json.dumps(crm.buscar(a.alvo), ensure_ascii=False, indent=1))
-
-
-def cmd_gerar(a):
-    lead = resolver(a.alvo)
-    ex = nova_execucao("gerar", lead["id"])
+def executar_gerar(lead_id: str, *, enviar=False, subir_crm=False, prog=_sem_progresso) -> dict:
+    """Pesquisa -> validacao -> auditoria (-> revisao) -> PDF. Usado pelo bot e pela fila do CRM."""
+    ex = nova_execucao("gerar", lead_id)
     try:
-        ctx_crm = crm.contexto(lead["id"])
+        prog(3, "Lendo o lead no CRM")
+        ctx_crm = crm.contexto(lead_id)
         l = ctx_crm["lead"]
         log(f"lead: {l['nome']}")
         contexto = pesquisa.montar_contexto(l, ctx_crm["candidatos"])
         cl = contexto["lead"]
         cache = ler_cache(cl.get("cidade") or "", cl.get("uf") or "") if cl.get("cidade") and cl.get("uf") else None
+        n = {"b": 0, "p": 0}
+
+        def ev(nome, alvo):
+            n["b" if nome == "WebSearch" else "p"] += 1
+            ultimo = validacao.dominio(alvo) if nome == "WebFetch" else "busca"
+            prog(min(54, 8 + 3 * (n["b"] + n["p"])),
+                 f"Pesquisando: {n['b']} buscas e {n['p']} páginas (última: {ultimo})")
+        prog(8, "Pesquisando o escritório e o mercado" + (" (mercado do cache)" if cache else ""))
         try:
-            res = pesquisa.pesquisar(contexto, cache_mercado=cache, log=log)
+            res = pesquisa.pesquisar(contexto, cache_mercado=cache, log=log, ao_evento=ev)
         except ValueError as e:
             raise ErroEtapa("pesquisa", str(e)) from None
         dados, meta = res["dados"], res["meta"]
@@ -361,15 +405,25 @@ def cmd_gerar(a):
         pasta.mkdir(parents=True, exist_ok=True)
         gravar_json(pasta / "pesquisa_original.json", dados)
         gravar_json(pasta / "pesquisa_meta.json", meta)
-        dados, val, aud, auditorias = validar_auditar(dados, contexto, ex, meta, l["id"], cache=cache)
         gravar_json(pasta / "contexto.json", contexto)
+        dados, val, aud, auditorias = validar_auditar(dados, contexto, ex, meta, l["id"], cache=cache, prog=prog)
         if not val["criticos"]:
             gravar_cache(dados, cache)
-        out = concluir(l["id"], pasta, dados, val, aud, auditorias, ex, a)
+        return concluir(l["id"], pasta, dados, val, aud, auditorias, ex, enviar=enviar, subir_crm=subir_crm, prog=prog)
     except (ErroEtapa, RuntimeError, OSError) as e:
-        _falhou(ex, e, a)
-        return
+        return _falhou(ex, e, enviar)
+
+
+def cmd_buscar(a):
+    print(json.dumps(crm.buscar(a.alvo), ensure_ascii=False, indent=1))
+
+
+def cmd_gerar(a):
+    lead = resolver(a.alvo)
+    out = executar_gerar(lead["id"], enviar=a.enviar)
     print(json.dumps(out, ensure_ascii=False, indent=1))
+    if "erro" in out:
+        sys.exit(1)
 
 
 def cmd_refazer(a):
@@ -390,11 +444,12 @@ def cmd_refazer(a):
         dados, val, aud, auditorias = validar_auditar(
             dados, contexto, ex, meta, lead["id"], com_auditoria=not a.sem_auditoria, revisar=False,
             exigir_evidencias="evidencias" in dados)
-        out = concluir(lead["id"], pasta, dados, val, aud, auditorias, ex, a, forcar=a.forcar)
+        out = concluir(lead["id"], pasta, dados, val, aud, auditorias, ex, enviar=a.enviar, forcar=a.forcar)
     except (ErroEtapa, RuntimeError, OSError) as e:
-        _falhou(ex, e, a)
-        return
+        out = _falhou(ex, e, a.enviar)
     print(json.dumps(out, ensure_ascii=False, indent=1))
+    if "erro" in out:
+        sys.exit(1)
 
 
 def cmd_anexar(a):

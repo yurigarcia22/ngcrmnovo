@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -41,8 +42,9 @@ CLAUDE = _achar_claude()
 
 
 def rodar(instrucoes: str, entrada: str, schema: dict, *, ferramentas: str = "", modelo: str = "opus",
-          esforco: str = "", tempo_max: int = 1800, etapa: str = "pesquisa") -> tuple:
-    """Devolve (dados, meta). Falha vira ErroEtapa(etapa, ...)."""
+          esforco: str = "", tempo_max: int = 1800, etapa: str = "pesquisa", ao_evento=None) -> tuple:
+    """Devolve (dados, meta). Falha vira ErroEtapa(etapa, ...).
+    ao_evento(nome, alvo) e chamado ao vivo a cada busca/pagina (pra barra de progresso)."""
     TRABALHO.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", dir=TRABALHO) as f:
         f.write(instrucoes)
@@ -56,35 +58,65 @@ def rodar(instrucoes: str, entrada: str, schema: dict, *, ferramentas: str = "",
         cmd += ["--effort", esforco]
     ambiente = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     inicio = time.time()
-    try:
-        r = subprocess.run(cmd, input=entrada, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=tempo_max, cwd=TRABALHO, env=ambiente)
-    except subprocess.TimeoutExpired:
-        raise ErroEtapa(etapa, f"o Claude passou de {tempo_max // 60} min sem terminar") from None
-    finally:
-        Path(arq_instr).unlink(missing_ok=True)
-
-    buscas, paginas, resultado = [], [], None
-    for linha in r.stdout.splitlines():
-        linha = linha.strip()
-        if not linha.startswith("{"):
-            continue
+    buscas, paginas, resultado, cauda = [], [], None, []
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace", dir=TRABALHO) as err:
         try:
-            ev = json.loads(linha)
-        except json.JSONDecodeError:
-            continue
-        if ev.get("type") == "assistant":
-            for bloco in (ev.get("message") or {}).get("content") or []:
-                if bloco.get("type") == "tool_use":
-                    entrada_ferr = bloco.get("input") or {}
-                    if bloco.get("name") == "WebSearch":
-                        buscas.append(str(entrada_ferr.get("query", ""))[:200])
-                    elif bloco.get("name") == "WebFetch":
-                        paginas.append(str(entrada_ferr.get("url", ""))[:400])
-        elif ev.get("type") == "result":
-            resultado = ev
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
+                                    encoding="utf-8", errors="replace", cwd=TRABALHO, env=ambiente)
+        except OSError as e:
+            Path(arq_instr).unlink(missing_ok=True)
+            raise ErroEtapa(etapa, f"não consegui abrir o Claude Code: {e}") from None
+        estourou = threading.Event()
+
+        def vigia():
+            if proc.poll() is None:
+                estourou.set()
+                proc.kill()
+        relogio = threading.Timer(tempo_max, vigia)
+        relogio.start()
+        try:
+            proc.stdin.write(entrada)
+            proc.stdin.close()
+            for linha in proc.stdout:  # le ao vivo, evento por evento
+                linha = linha.strip()
+                if not linha.startswith("{"):
+                    if linha:
+                        cauda = (cauda + [linha])[-5:]
+                    continue
+                try:
+                    ev = json.loads(linha)
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("type") == "assistant":
+                    for bloco in (ev.get("message") or {}).get("content") or []:
+                        if bloco.get("type") != "tool_use":
+                            continue
+                        ent = bloco.get("input") or {}
+                        if bloco.get("name") == "WebSearch":
+                            buscas.append(str(ent.get("query", ""))[:200])
+                            alvo = buscas[-1]
+                        elif bloco.get("name") == "WebFetch":
+                            paginas.append(str(ent.get("url", ""))[:400])
+                            alvo = paginas[-1]
+                        else:
+                            continue
+                        if ao_evento:
+                            try:
+                                ao_evento(bloco.get("name"), alvo)
+                            except Exception:  # noqa: BLE001  (barra de progresso nunca derruba a pesquisa)
+                                pass
+                elif ev.get("type") == "result":
+                    resultado = ev
+            proc.wait()
+        finally:
+            relogio.cancel()
+            Path(arq_instr).unlink(missing_ok=True)
+        if estourou.is_set():
+            raise ErroEtapa(etapa, f"o Claude passou de {tempo_max // 60} min sem terminar")
+        err.seek(0)
+        stderr = err.read()[-400:]
     if resultado is None:
-        raise ErroEtapa(etapa, f"o Claude saiu sem resultado (codigo {r.returncode}): {(r.stderr or r.stdout)[-400:]}")
+        raise ErroEtapa(etapa, f"o Claude saiu sem resultado (codigo {proc.returncode}): {stderr or ' '.join(cauda)}")
     if resultado.get("is_error"):
         raise ErroEtapa(etapa, f"o Claude devolveu erro: {str(resultado.get('result'))[:400]}")
     dados = resultado.get("structured_output")

@@ -87,7 +87,7 @@ def aplicar_crm(dados: dict, lead: dict, hoje: date) -> dict:
     return dados
 
 
-def pesquisar(contexto: dict, cache_mercado: dict | None = None, log=print) -> dict:
+def pesquisar(contexto: dict, cache_mercado: dict | None = None, log=print, ao_evento=None) -> dict:
     lead = contexto["lead"]
     cidade, uf = lead.get("cidade") or "", (lead.get("uf") or "").upper()
     if not cidade or len(uf) != 2:
@@ -105,7 +105,8 @@ def pesquisar(contexto: dict, cache_mercado: dict | None = None, log=print) -> d
     log(f"pesquisando {lead.get('nome_no_google')} ({cidade}/{uf}) com {MODELO}"
         + (" (mercado do cache)" if cache_mercado else "") + "...")
     dados, meta = rodar(instrucoes(cidade, uf, hoje), entrada, SCHEMA_PESQUISA,
-                        ferramentas="WebSearch,WebFetch", modelo=MODELO, esforco=ESFORCO, etapa="pesquisa")
+                        ferramentas="WebSearch,WebFetch", modelo=MODELO, esforco=ESFORCO, etapa="pesquisa",
+                        ao_evento=ao_evento)
     dados = aplicar_crm(dados, lead, hoje)
     meta["gerado_em"] = datetime.now().isoformat(timespec="seconds")
     meta["agente"] = "pesquisador_v2"

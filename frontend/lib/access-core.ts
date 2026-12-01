@@ -21,7 +21,7 @@ export const AREAS: { key: AreaKey; label: string; hint: string; module?: string
     { key: "dashboard", label: "Dashboard", hint: "números da empresa e metas", module: "dashboard", routes: ["/dashboard"] },
     { key: "meu_dia", label: "Meu Dia", hint: "tarefas", routes: ["/meu-dia"] },
     { key: "leads", label: "Leads", hint: "funil e página do card", module: "leads", routes: ["/leads", "/deals"] },
-    { key: "cold_call", label: "Cold Call", hint: "prospecção por ligação", module: "cold_call", routes: ["/cold-call", "/api/cold-leads"] },
+    { key: "cold_call", label: "Cold Call", hint: "prospecção por ligação", module: "cold_call", routes: ["/cold-call", "/api/cold-leads", "/mapas"] },
     { key: "disparos", label: "Disparos", hint: "campanhas de WhatsApp", module: "disparos", routes: ["/disparos"] },
     { key: "webinar", label: "Webinar", hint: "", module: "webinar", routes: ["/webinar", "/api/webinar"] },
     { key: "prospeccao", label: "Prospecção", hint: "", module: "prospeccao", routes: ["/prospeccao", "/api/prospeccao"] },

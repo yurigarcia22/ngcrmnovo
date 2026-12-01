@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getEmailSent, getEmailAccounts, deleteEmailMessage } from '@/app/actions-email';
+import { getEmailSent, getEmailAccounts, deleteEmailMessage, getEmailBody } from '@/app/actions-email';
 import { EmailComposer } from '@/components/email/EmailComposer';
 import { EmailSubNav } from '../accounts/page';
 import { emailBodyDoc, emailDate } from '@/lib/email-body-doc';
@@ -110,7 +110,11 @@ export default function EmailSentPage() {
                                     >
                                         <button
                                             type="button"
-                                            onClick={() => setSelectedMessage(msg)}
+                                            onClick={() => {
+                                                setSelectedMessage(msg);
+                                                getEmailBody(msg.id).then(r => setSelectedMessage((cur: any) =>
+                                                    cur?.id === msg.id ? { ...cur, ...(r.success && r.data ? r.data : {}), _corpo: true } : cur));
+                                            }}
                                             aria-current={selectedMessage?.id === msg.id ? 'true' : undefined}
                                             className="flex-1 min-w-0 text-left px-4 py-3 pr-10"
                                         >
@@ -164,13 +168,19 @@ export default function EmailSentPage() {
                                 </div>
                             </div>
                             <div className="flex-1 min-h-0">
-                                <iframe
-                                    key={selectedMessage.id}
-                                    title="Conteúdo do e-mail"
-                                    sandbox=""
-                                    srcDoc={emailBodyDoc(selectedMessage)}
-                                    className="w-full h-full border-0 block"
-                                />
+                                {selectedMessage._corpo ? (
+                                    <iframe
+                                        key={selectedMessage.id}
+                                        title="Conteúdo do e-mail"
+                                        sandbox=""
+                                        srcDoc={emailBodyDoc(selectedMessage)}
+                                        className="w-full h-full border-0 block"
+                                    />
+                                ) : (
+                                    <div className="flex items-center justify-center gap-2 h-full text-sm text-slate-500">
+                                        <Loader2 className="w-4 h-4 animate-spin" /> Carregando o e-mail...
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

@@ -42,6 +42,8 @@ def contexto(lead_id: str) -> dict:
     return chamar("contexto", id=lead_id)
 
 
-def anexar(lead_id: str, pdf: Path, resumo: str = "") -> dict:
+def anexar(lead_id: str, pdf: Path, resumo: str = "", definir_no_lead: bool = True) -> dict:
+    """Sobe o PDF pro Storage; com definir_no_lead, o lead passa a usar este Mapa no e-mail."""
     b64 = base64.b64encode(Path(pdf).read_bytes()).decode()
-    return chamar("anexar", id=lead_id, arquivo=Path(pdf).name, pdf_base64=b64, resumo=resumo)
+    return chamar("anexar", id=lead_id, arquivo=Path(pdf).name, pdf_base64=b64, resumo=resumo,
+                  definir_no_lead=definir_no_lead)

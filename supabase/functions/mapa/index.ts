@@ -134,10 +134,58 @@ async function anexar(corpo: any) {
     path, arquivo, tamanho: bytes.length, gerado_em: new Date().toISOString(),
     resumo: corpo.resumo ? String(corpo.resumo).slice(0, 300) : null,
   };
+  // Mapa que ainda nao passou na auditoria so sobe pro Storage; o Yuri decide na pagina se usa.
+  if (corpo.definir_no_lead === false) return { ok: true, mapa };
   const { error } = await supabase
     .from('cold_leads').update({ custom_fields: { ...cf, mapa } }).eq('tenant_id', TENANT).eq('id', id);
   if (error) throw error;
   return { ok: true, mapa };
+}
+
+// ---------------------------------------------------------------- fila (pedidos feitos no CRM)
+const agora = () => new Date().toISOString();
+
+async function sinalDeVida(maquina?: string) {
+  await supabase.from('mapa_gerador').upsert({ id: 1, visto_em: agora(), maquina: String(maquina || '').slice(0, 60) || null });
+}
+
+async function filaPegar(corpo: any) {
+  await sinalDeVida(corpo.maquina);
+  // pedido parado ha mais de 45 min: o gerador caiu no meio
+  await supabase.from('mapa_pedidos')
+    .update({ status: 'erro', erro: 'o gerador parou no meio (sem sinal por 45 min)', atualizado_em: agora(), concluido_em: agora() })
+    .eq('status', 'processando').lt('atualizado_em', new Date(Date.now() - 45 * 60_000).toISOString());
+  const { data: prox } = await supabase.from('mapa_pedidos')
+    .select('id').eq('tenant_id', TENANT).eq('status', 'na_fila')
+    .order('criado_em', { ascending: true }).limit(1).maybeSingle();
+  if (!prox) return { pedido: null };
+  const { data: pego } = await supabase.from('mapa_pedidos')
+    .update({ status: 'processando', iniciado_em: agora(), atualizado_em: agora(), progresso: 1, etapa: 'Começando' })
+    .eq('id', prox.id).eq('status', 'na_fila')
+    .select('id, cold_lead_id').maybeSingle();
+  return { pedido: pego || null };
+}
+
+async function filaProgresso(corpo: any) {
+  const id = String(corpo.pedido_id || '');
+  if (!UUID.test(id)) throw new Error('pedido invalido');
+  const campos: Record<string, unknown> = { atualizado_em: agora() };
+  if (typeof corpo.progresso === 'number') campos.progresso = Math.max(0, Math.min(100, Math.round(corpo.progresso)));
+  if (corpo.etapa) campos.etapa = String(corpo.etapa).slice(0, 160);
+  if (['pronto', 'bloqueado', 'erro'].includes(corpo.status)) {
+    campos.status = corpo.status;
+    campos.concluido_em = agora();
+  }
+  if (corpo.resultado && typeof corpo.resultado === 'object') {
+    if (JSON.stringify(corpo.resultado).length > 60_000) throw new Error('resultado grande demais');
+    campos.resultado = corpo.resultado;
+  }
+  if (corpo.erro) campos.erro = String(corpo.erro).slice(0, 600);
+  const { data, error } = await supabase.from('mapa_pedidos')
+    .update(campos).eq('id', id).eq('tenant_id', TENANT).eq('status', 'processando').select('id').maybeSingle();
+  if (error) throw error;
+  await sinalDeVida(corpo.maquina);
+  return { ok: !!data };
 }
 
 Deno.serve(async (req) => {
@@ -150,6 +198,8 @@ Deno.serve(async (req) => {
       case 'buscar': return json(await buscar(String(corpo.q || '')));
       case 'contexto': return json(await contexto(String(corpo.id || '')));
       case 'anexar': return json(await anexar(corpo));
+      case 'fila_pegar': return json(await filaPegar(corpo));
+      case 'fila_progresso': return json(await filaProgresso(corpo));
       default: return json({ erro: 'acao desconhecida' }, 400);
     }
   } catch (e) {

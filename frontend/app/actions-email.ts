@@ -627,11 +627,19 @@ export async function sendEmail(composerData: {
         });
 
         // Build message
+        // Pixel de abertura: vai so no e-mail que sai; a copia guardada no CRM fica sem ele,
+        // senao abrir a caixa de Enviados contaria abertura.
+        const rastreio = crypto.randomUUID();
+        const baseCrm = (process.env.NEXT_PUBLIC_BASE_URL || "").replace(/\/$/, "");
+        const pixel = baseCrm
+            ? `<img src="${baseCrm}/api/e/a/${rastreio}.gif" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0" />`
+            : "";
+
         const mailOptions: any = {
             from: `"${account.sender_name || account.name}" <${account.email}>`,
             to: composerData.to_emails.join(', '),
             subject: composerData.subject,
-            html: corpoHtml + (account.signature_html ? `<br/>${account.signature_html}` : ''),
+            html: corpoHtml + (account.signature_html ? `<br/>${account.signature_html}` : '') + pixel,
             text: corpoTexto || undefined,
         };
         if (anexosBuf.length) mailOptions.attachments = anexosBuf;
@@ -664,6 +672,7 @@ export async function sendEmail(composerData: {
                 has_attachments: anexosBuf.length > 0,
                 status: 'sending',
                 in_reply_to: composerData.in_reply_to || null,
+                rastreio: pixel ? rastreio : null,
                 created_by: userId,
             })
             .select()
@@ -989,6 +998,17 @@ export async function syncEmailInbox(accountId?: string) {
                                 read_at: seenNoZoho ? new Date().toISOString() : null,
                             });
 
+                            // E resposta de um e-mail nosso? Marca o enviado como respondido.
+                            const refs = [parsed.inReplyTo, ...(Array.isArray(parsed.references)
+                                ? parsed.references : parsed.references ? [parsed.references] : [])]
+                                .filter((r: any): r is string => typeof r === "string" && r.length > 3);
+                            if (refs.length) {
+                                await supabase.from("email_messages")
+                                    .update({ replied_at: parsed.date?.toISOString() || new Date().toISOString() })
+                                    .eq("tenant_id", tenantId).eq("direction", "outbound")
+                                    .in("external_message_id", refs).is("replied_at", null);
+                            }
+
                             totalNew++;
                         } catch (parseErr: any) {
                             console.error(`Error processing message UID ${msg.uid}:`, parseErr.message);
@@ -1027,6 +1047,79 @@ export async function syncEmailInbox(accountId?: string) {
     }
 }
 
+// Lista sem o corpo: e-mail com foto embutida passa de 8 MB e travava a tela inteira.
+const COLUNAS_LISTA = "id, tenant_id, account_id, lead_id, contact_id, opportunity_id, thread_id, external_message_id, direction, message_type, from_email, from_name, to_emails, cc_emails, bcc_emails, reply_to_email, subject, preview_text, status, has_attachments, sent_at, received_at, created_at, read_at, opened_at, replied_at, aberturas, email_accounts(name, email)";
+
+/** Painel: enviados, abertos e respondidos no periodo, no geral e por template. */
+export async function getEmailStats(dias: number = 30) {
+    try {
+        const tenantId = await getEmailTenantId();
+        const db = getAdminClient();
+        const desde = new Date(Date.now() - Math.max(1, Math.min(365, dias)) * 86_400_000).toISOString();
+        const { data, error } = await db.from("email_messages")
+            .select("id, status, opened_at, replied_at, rastreio")
+            .eq("tenant_id", tenantId).eq("direction", "outbound").is("deleted_at", null)
+            .gte("created_at", desde).limit(5000);
+        if (error) throw error;
+        const msgs = data || [];
+        const enviados = msgs.filter((m) => m.status === "sent");
+        const conta = (lista: any[]) => ({
+            enviados: lista.length,
+            rastreaveis: lista.filter((m) => m.rastreio).length,
+            abertos: lista.filter((m) => m.opened_at).length,
+            respondidos: lista.filter((m) => m.replied_at).length,
+        });
+        // por template (E-mail 01 · A/B/C...)
+        const porTemplate: { nome: string; enviados: number; rastreaveis: number; abertos: number; respondidos: number }[] = [];
+        if (enviados.length) {
+            const ids = enviados.map((m) => m.id);
+            const usos: any[] = [];
+            for (let i = 0; i < ids.length; i += 300) {
+                const { data: u } = await db.from("email_template_usage").select("template_id, message_id")
+                    .eq("tenant_id", tenantId).in("message_id", ids.slice(i, i + 300));
+                usos.push(...(u || []));
+            }
+            const tids = Array.from(new Set(usos.map((u) => u.template_id)));
+            if (tids.length) {
+                const { data: tpls } = await db.from("email_templates").select("id, name").in("id", tids);
+                const nomes = new Map((tpls || []).map((t: any) => [t.id, t.name]));
+                const porId = new Map(enviados.map((m) => [m.id, m]));
+                for (const tid of tids) {
+                    const lista = usos.filter((u) => u.template_id === tid).map((u) => porId.get(u.message_id)).filter(Boolean);
+                    porTemplate.push({ nome: String(nomes.get(tid) || "Template apagado"), ...conta(lista) });
+                }
+                porTemplate.sort((a, b) => a.nome.localeCompare(b.nome));
+            }
+        }
+        return {
+            success: true,
+            data: { dias, ...conta(enviados), falhas: msgs.filter((m) => m.status === "failed").length, porTemplate },
+        };
+    } catch (error: any) {
+        console.error("getEmailStats Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
+/** Corpo de um e-mail, carregado so quando ele e aberto. */
+export async function getEmailBody(id: string) {
+    try {
+        const tenantId = await getEmailTenantId();
+        const { data, error } = await getAdminClient()
+            .from("email_messages")
+            .select("id, body_html, body_text")
+            .eq("tenant_id", tenantId)
+            .eq("id", id)
+            .maybeSingle();
+        if (error) throw error;
+        if (!data) return { success: false, error: "E-mail não encontrado." };
+        return { success: true, data };
+    } catch (error: any) {
+        console.error("getEmailBody Error:", error);
+        return { success: false, error: error.message };
+    }
+}
+
 export async function getEmailInbox(filters?: { account_id?: string; search?: string; page?: number; limit?: number; unread?: boolean }) {
     try {
         const tenantId = await getEmailTenantId();
@@ -1036,7 +1129,7 @@ export async function getEmailInbox(filters?: { account_id?: string; search?: st
 
         let query = supabase
             .from("email_messages")
-            .select("*, email_accounts(name, email)")
+            .select(COLUNAS_LISTA)
             .eq("tenant_id", tenantId)
             .eq("direction", "inbound")
             .is("deleted_at", null)
@@ -1067,7 +1160,7 @@ export async function getEmailSent(filters?: { account_id?: string; search?: str
 
         let query = supabase
             .from("email_messages")
-            .select("*, email_accounts(name, email)")
+            .select(COLUNAS_LISTA)
             .eq("tenant_id", tenantId)
             .eq("direction", "outbound")
             .is("deleted_at", null)

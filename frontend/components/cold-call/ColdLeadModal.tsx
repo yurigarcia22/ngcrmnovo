@@ -6,9 +6,10 @@ import { ColdLead } from "@/types/cold-lead";
 import { toast } from "sonner";
 import { dial } from "@/lib/dialer";
 import { useRouter } from "next/navigation";
-import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail } from "lucide-react";
+import { Phone, CheckCircle, Calendar, X, Clock, Target, Trash2, Pencil, MapPin, Globe, MessageCircle, GitPullRequest, Check, Send, AlertTriangle, Mail, Sparkles } from "lucide-react";
 import { nomeCurtoEmpresa } from "@/lib/email-contato";
 import { EmailComposer } from "@/components/email/EmailComposer";
+import { mapaPermitido, pedirMapa } from "@/app/actions-mapa";
 import { addColdLeadNote, getColdLeadNotes, createTask, updateColdLeadNote, createColdCallFollowup, getColdCallFollowups, updateColdCallFollowup, startConversationForPhone } from "@/app/actions";
 import { registerColdLeadStage } from "@/app/(protected)/cold-call/actions";
 import { formatPhoneBR } from "@/lib/br-time";
@@ -46,6 +47,9 @@ interface ColdLeadModalProps {
     onLeadUpdate?: (updatedLead: ColdLead) => void;
 }
 
+// Botao "Gerar Mapa": so pra quem esta em mapa_permitidos (roda na assinatura do Claude do Yuri).
+let mapaPermitidoCache: boolean | null = null;
+
 function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines, coldStages, onNext, hasNext, onActionComplete, onLeadUpdate }: ColdLeadModalProps) {
     const router = useRouter();
     const confirm = useConfirm();
@@ -73,6 +77,12 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
     const [nomeCurto, setNomeCurto] = useState<string>(((lead.custom_fields as any)?.nome_curto) || "");
     const [savingDecisor, setSavingDecisor] = useState(false);
     const [composerOpen, setComposerOpen] = useState(false);
+    const [podeMapa, setPodeMapa] = useState<boolean>(mapaPermitidoCache ?? false);
+    const [pedindoMapa, setPedindoMapa] = useState(false);
+    useEffect(() => {
+        if (mapaPermitidoCache !== null) return;
+        mapaPermitido().then(r => { mapaPermitidoCache = !!r?.permitido; setPodeMapa(mapaPermitidoCache); }).catch(() => {});
+    }, []);
     useEffect(() => { setComposerOpen(false); }, [lead.id]);
     const [openingChat, setOpeningChat] = useState(false);
 
@@ -491,6 +501,22 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
         }
     }
 
+    // Pede o Mapa de Oportunidades e abre a pagina de acompanhamento numa aba nova.
+    async function handleGerarMapa() {
+        const aba = window.open("about:blank", "_blank"); // abre ja no clique, senao o navegador bloqueia
+        setPedindoMapa(true);
+        const r: any = await pedirMapa(lead.id);
+        setPedindoMapa(false);
+        if (!r?.success || !r.id) {
+            aba?.close();
+            toast.error(r?.error || "Não consegui pedir o Mapa");
+            return;
+        }
+        toast.success(r.existente ? "Esse lead já tem um Mapa sendo gerado." : "Mapa na fila. Acompanhe na aba que abriu.");
+        if (aba) aba.location.href = `/mapas/${r.id}`;
+        else router.push(`/mapas/${r.id}`);
+    }
+
     // Abre o e-mail por cima do lead, ja com template e dados (decisor, intermediario, empresa).
     // Salva antes, pra nada digitado aqui ficar de fora do template.
     async function handleEmailDecisor() {
@@ -637,6 +663,16 @@ function ColdLeadModalComponent({ lead, isOpen, onClose, teamMembers, pipelines,
                         </div>
 
                         <div className="flex items-center gap-4">
+                            {podeMapa && (
+                                <button
+                                    onClick={handleGerarMapa}
+                                    disabled={pedindoMapa}
+                                    title="Pesquisa, audita e monta o PDF do Mapa de Oportunidades"
+                                    className="flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-semibold border border-blue-200 bg-white text-blue-700 hover:bg-blue-50 transition-colors disabled:opacity-50"
+                                >
+                                    <Sparkles size={16} /> {pedindoMapa ? "Pedindo..." : "Gerar Mapa"}
+                                </button>
+                            )}
                             <button
                                 onClick={handleEmailDecisor}
                                 disabled={savingDecisor}

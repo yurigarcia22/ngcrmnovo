@@ -119,6 +119,13 @@ caso("revisor: texto muda, número e nota ficam travados",
      novo["direcao_sugerida"] == "texto novo da direção." and novo["mercado"]["estabelecimentos_ativos"] == 1000
      and novo["concorrentes"][0]["nota"] == 4.0 and novo["segmentos"][0]["necessidade"] == "Necessidade reescrita.", mudou)
 
+print("== comandos do bot")
+import mapa  # noqa: E402
+for nome in ("cmd_buscar", "cmd_gerar", "cmd_refazer", "cmd_anexar", "executar_gerar"):
+    caso(f"mapa.{nome} existe", callable(getattr(mapa, nome, None)))
+import fila  # noqa: E402
+caso("fila.processar existe", callable(getattr(fila, "processar", None)))
+
 print("== contas")
 s = render.simulacao(1000)
 caso("simulação 3/5/10 com R$ 1.000", [(x["mes"], x["ano"]) for x in s] == [(3000, 36000), (5000, 60000), (10000, 120000)])

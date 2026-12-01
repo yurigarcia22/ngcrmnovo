@@ -22,9 +22,10 @@ import {
     CalendarDays,
     Send,
     Sparkles
-, BrainCircuit } from "lucide-react";
+, BrainCircuit, Map as IconeMapa } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { getUnreadCount } from "@/app/actions";
+import { mapaPermitido } from "@/app/actions-mapa";
 import { createClient } from "@/utils/supabase/client";
 import { cn } from "@/lib/utils";
 import { useVocab } from "@/components/providers/VocabProvider";
@@ -109,6 +110,12 @@ export default function Sidebar({
 
     useEffect(() => {
         setIsMounted(true);
+    }, []);
+
+    // "Mapas" so aparece pra quem pode gerar (roda na assinatura do Claude do Yuri).
+    const [podeMapa, setPodeMapa] = useState(false);
+    useEffect(() => {
+        mapaPermitido().then(r => setPodeMapa(!!r?.permitido)).catch(() => {});
     }, []);
 
     useEffect(() => {
@@ -213,6 +220,15 @@ export default function Sidebar({
                         title="Cold Call"
                         href="/cold-call"
                         isActive={pathname.startsWith("/cold-call")}
+                        open={open}
+                    />
+                )}
+                {modules.cold_call && podeMapa && (
+                    <Option
+                        Icon={IconeMapa}
+                        title="Mapas"
+                        href="/mapas"
+                        isActive={pathname.startsWith("/mapas")}
                         open={open}
                     />
                 )}

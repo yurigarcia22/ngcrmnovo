@@ -4,8 +4,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Loader2, ArrowUpRight, ArrowDownLeft, Clock, Search, Mail, Plus, RefreshCw, Trash2, Download, MailOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/ui/confirm-dialog';
-import { getEmailSent, getEmailInbox, getEmailAccounts, deleteEmailMessage, syncEmailInbox, markEmailRead, getEmailUnreadCount } from '@/app/actions-email';
+import { getEmailSent, getEmailInbox, getEmailAccounts, deleteEmailMessage, markEmailRead, getEmailUnreadCount, getEmailBody } from '@/app/actions-email';
 import { EmailComposer } from '@/components/email/EmailComposer';
+import { EmailStats } from '@/components/email/EmailStats';
 import { emailBodyDoc, emailDate } from '@/lib/email-body-doc';
 import { EmailSubNav } from './accounts/page';
 
@@ -18,6 +19,16 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 // Busca e-mails novos sozinho enquanto a tela esta aberta.
 const AUTO_SYNC_MS = 2 * 60 * 1000;
+
+// Sincroniza pela rota, que nao entra na fila das server actions.
+async function sincronizar(accountId?: string): Promise<any> {
+    try {
+        const r = await fetch('/api/emails/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountId }) });
+        return await r.json();
+    } catch (e: any) {
+        return { success: false, error: e?.message || 'Falha de conexão.' };
+    }
+}
 
 const isUnread = (msg: any) => msg?.direction === 'inbound' && !msg?.read_at;
 
@@ -67,7 +78,7 @@ export default function EmailInboxPage() {
             if (syncingRef.current || document.hidden) return;
             syncingRef.current = true;
             try {
-                const res = await syncEmailInbox();
+                const res = await sincronizar();
                 if (res.success) {
                     if ((res.data?.totalNew || 0) > 0) toast.success(res.message);
                     fetchRef.current(true);
@@ -98,7 +109,7 @@ export default function EmailInboxPage() {
         syncingRef.current = true;
         setSyncing(true);
         toast.info('Sincronizando e-mails...');
-        const res = await syncEmailInbox(filterAccount || undefined);
+        const res = await sincronizar(filterAccount || undefined);
         if (res.success) {
             toast.success(res.message || 'Sincronização concluída!');
             if (res.data?.errors?.length) {
@@ -128,6 +139,10 @@ export default function EmailInboxPage() {
 
     const openMessage = async (msg: any) => {
         setSelectedMessage(msg);
+        getEmailBody(msg.id).then(r => {
+            if (r.success && r.data) setSelectedMessage((cur: any) => (cur?.id === msg.id ? { ...cur, ...r.data, _corpo: true } : cur));
+            else setSelectedMessage((cur: any) => (cur?.id === msg.id ? { ...cur, _corpo: true } : cur));
+        });
         if (isUnread(msg)) {
             applyRead(msg.id, true);
             const res = await markEmailRead(msg.id, true);
@@ -214,6 +229,8 @@ export default function EmailInboxPage() {
                         </button>
                     </div>
                 </div>
+
+                <EmailStats atualizar={sentMessages.length} />
 
                 {/* Filters + Tab */}
                 <div className="flex flex-wrap items-center gap-3 mb-4 shrink-0">
@@ -313,6 +330,12 @@ export default function EmailInboxPage() {
                                                     <span className={`shrink-0 text-[10px] px-2 py-0.5 rounded-full font-bold ${statusConfig[msg.status]?.color || 'bg-slate-100 text-slate-600'}`}>
                                                         {statusConfig[msg.status]?.label || msg.status}
                                                     </span>
+                                                    {msg.direction === 'outbound' && (msg.replied_at || msg.opened_at) && (
+                                                        <span className={`shrink-0 ml-1 text-[10px] px-2 py-0.5 rounded-full font-bold ${msg.replied_at ? 'bg-emerald-100 text-emerald-700' : 'bg-violet-100 text-violet-700'}`}
+                                                            title={msg.replied_at ? 'Respondido' : `Aberto ${msg.aberturas || 1}x`}>
+                                                            {msg.replied_at ? 'Respondido' : 'Aberto'}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <p className={`text-sm truncate ${unread ? 'text-slate-900 font-bold' : 'text-slate-700 font-medium'}`}>{msg.subject || '(Sem assunto)'}</p>
                                                 <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500">
@@ -375,13 +398,19 @@ export default function EmailInboxPage() {
                                 </div>
                             </div>
                             <div className="flex-1 min-h-0">
-                                <iframe
-                                    key={selectedMessage.id}
-                                    title="Conteúdo do e-mail"
-                                    sandbox=""
-                                    srcDoc={emailBodyDoc(selectedMessage)}
-                                    className="w-full h-full border-0 block"
-                                />
+                                {selectedMessage._corpo ? (
+                                    <iframe
+                                        key={selectedMessage.id}
+                                        title="Conteúdo do e-mail"
+                                        sandbox=""
+                                        srcDoc={emailBodyDoc(selectedMessage)}
+                                        className="w-full h-full border-0 block"
+                                    />
+                                ) : (
+                                    <div className="flex items-center justify-center gap-2 h-full text-sm text-slate-500">
+                                        <Loader2 className="w-4 h-4 animate-spin" /> Carregando o e-mail...
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

@@ -35,7 +35,7 @@ def classificar(total: int, criticos: list) -> str:
     return status
 
 
-def auditar(dados: dict, contexto: dict, validacao: dict, meta_pesquisa: dict, log=print) -> dict:
+def auditar(dados: dict, contexto: dict, validacao: dict, meta_pesquisa: dict, log=print, ao_evento=None) -> dict:
     entrada = "\n\n".join([
         "DADOS ORIGINAIS DO LEAD (CRM):\n" + json.dumps(contexto["lead"], ensure_ascii=False, indent=1),
         "CANDIDATOS DO CRM (nota e avaliações do Google Maps):\n" + json.dumps(contexto["candidatos"], ensure_ascii=False),
@@ -50,7 +50,8 @@ def auditar(dados: dict, contexto: dict, validacao: dict, meta_pesquisa: dict, l
     ])
     log("auditando (NG Quality Score)...")
     aud, meta = rodar((AQUI / "prompts" / "auditor.md").read_text(encoding="utf-8"), entrada, SCHEMA_AUDITORIA,
-                      ferramentas="WebFetch", modelo=MODELO, etapa="analise", tempo_max=1200)
+                      ferramentas="WebFetch", modelo=MODELO, etapa="analise", tempo_max=1200,
+                      ao_evento=ao_evento)
     # a nota final e a soma dos criterios (nao confia na conta nem no status do modelo)
     pont = {k: max(0, min(int(aud["pontuacao"].get(k, 0)), teto)) for k, teto in CRITERIOS.items()}
     aud["pontuacao"] = pont
