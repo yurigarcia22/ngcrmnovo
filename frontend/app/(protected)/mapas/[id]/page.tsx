@@ -16,8 +16,7 @@ const ETAPAS = [
     { ate: 5, nome: 'Lendo o lead no CRM' },
     { ate: 55, nome: 'Pesquisa: escritório, mercado, concorrentes e empresas novas' },
     { ate: 58, nome: 'Validação automática dos dados' },
-    { ate: 77, nome: 'Auditoria (NG Quality Score)' },
-    { ate: 89, nome: 'Revisão do texto, se o auditor pedir' },
+    { ate: 89, nome: 'Auditoria (NG Quality Score)' },
     { ate: 95, nome: 'Montagem do PDF' },
     { ate: 100, nome: 'Guardar no lead' },
 ];

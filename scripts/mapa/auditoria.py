@@ -17,7 +17,7 @@ sys.path.insert(0, str(AQUI))
 from claude_cli import rodar  # noqa: E402
 from schema import CRITERIOS, SCHEMA_AUDITORIA, SCHEMA_PESQUISA  # noqa: E402
 
-MODELO = os.environ.get("MAPA_MODELO_AUDITOR", os.environ.get("MAPA_MODELO", "opus"))
+MODELO = os.environ.get("MAPA_MODELO_AUDITOR", os.environ.get("MAPA_MODELO", "sonnet"))
 LIMITES = {"aprovado": 90, "aprovado_com_sugestoes": 80, "requer_revisao": 60}
 
 

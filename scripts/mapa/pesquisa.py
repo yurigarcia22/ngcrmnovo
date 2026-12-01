@@ -18,7 +18,8 @@ sys.path.insert(0, str(AQUI))
 from claude_cli import rodar  # noqa: E402
 from schema import SCHEMA_PESQUISA  # noqa: E402
 
-MODELO = os.environ.get("MAPA_MODELO", "opus")
+# Decisao do Yuri em 30/11/2026: tudo no Sonnet (o Opus custava mais e o PDF saia parecido).
+MODELO = os.environ.get("MAPA_MODELO", "sonnet")
 ESFORCO = os.environ.get("MAPA_ESFORCO", "")  # vazio = padrao do modelo
 
 

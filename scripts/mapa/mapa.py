@@ -11,7 +11,7 @@ Etapas do gerar:
   1. Agente 1 (pesquisador V2): claude -p so com WebSearch/WebFetch, prompts/pesquisador_v2.md.
   2. Validacao deterministica (validacao.py): schema, limites, datas, notas do CRM, vazamento, fontes.
   3. Agente 2 (auditor, NG Quality Score): prompts/auditor.md, ate 3 fontes conferidas.
-  4. Revisao direcionada de copy (prompts/revisor.md), no maximo MAPA_MAX_REVISOES vezes (padrao 2).
+  4. Revisao direcionada de copy (prompts/revisor.md): desligada (MAPA_MAX_REVISOES=0); liga com a variavel.
   5. Falha critica bloqueia o PDF. Sem falha critica, gera o PDF e manda pro Yuri revisar.
 Cada execucao fica em _execucoes.jsonl (tempo, tokens, buscas, auditoria, erro por etapa).
 """
@@ -40,7 +40,8 @@ INDICE = SAIDA / "_indice.json"
 EXECUCOES = SAIDA / "_execucoes.jsonl"
 CACHE = SAIDA / "_cache_mercado"
 CACHE_DIAS = int(os.environ.get("MAPA_CACHE_DIAS", "30"))
-MAX_REVISOES = int(os.environ.get("MAPA_MAX_REVISOES", "2"))
+# Revisao automatica desligada em 30/11/2026: subia a nota so 1 ponto e custava quase metade do Mapa.
+MAX_REVISOES = int(os.environ.get("MAPA_MAX_REVISOES", "0"))
 HERMES = Path(os.environ.get("HERMES_EXE", Path.home() / "AppData/Local/hermes/bin/hermes.exe"))
 PERFIL = os.environ.get("MAPA_PERFIL", "mapa")
 DESTINO = os.environ.get("MAPA_DESTINO", "telegram:1016304725")

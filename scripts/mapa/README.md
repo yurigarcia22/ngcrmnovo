@@ -15,7 +15,11 @@ Quem usa é o bot **Mapa** do Hermes (perfil `mapa`, @crmngnew_bot, só o ID do 
    - procura vazamento da VEC ou de outros Mapas.
    - Corrige sozinha o travessão, a primeira letra maiúscula e as notas que não batem com o CRM.
 4. **Agente 2, o auditor** (`prompts/auditor.md`, NG Quality Score). É um Claude independente, que pode abrir até 3 fontes. A nota final é a soma dos 7 critérios, calculada no código.
-5. **Revisão direcionada** (`prompts/revisor.md`). Entra só quando o problema é de texto ou de personalização e a nota fica abaixo de 90, no máximo 2 vezes (`MAPA_MAX_REVISOES`). Não pesquisa nada e não usa ferramenta. O código trava tudo o que não é texto.
+5. **Revisão direcionada** (`prompts/revisor.md`). Está **desligada** desde 30/11/2026 (`MAPA_MAX_REVISOES=0`). Nos testes, cada rodada subiu a nota só 1 ponto e custou quase metade do Mapa. Se for ligada:
+   - entra só quando o problema é de texto ou de personalização;
+   - não pesquisa nada e não usa ferramenta;
+   - o código trava tudo o que não é texto;
+   - uma revisão que sobe menos de 3 pontos encerra as revisões.
 6. **Falha crítica** (da validação ou do auditor) bloqueia o PDF. Sem falha crítica, o PDF sai (`render.py`) e vai pro Telegram com a nota, as sugestões e as lacunas.
 7. **`mapa.py anexar "KRV"`** só aceita Mapa aprovado (90 pontos ou mais, ou de 80 a 89 com sugestões). Fora disso, só com `--forcar`, e só quando o Yuri mandar.
 
@@ -55,9 +59,9 @@ Quem usa é o bot **Mapa** do Hermes (perfil `mapa`, @crmngnew_bot, só o ID do 
 - **`.env` nesta pasta (fora do git):** `MAPA_URL` e `MAPA_KEY`. No banco fica só o hash da chave, em `public.chaves_integracao`.
 - **Variáveis:**
   - `MAPA_SAIDA`;
-  - `MAPA_MODELO` (padrão `opus`) e `MAPA_MODELO_AUDITOR`;
+  - `MAPA_MODELO` e `MAPA_MODELO_AUDITOR` (padrão `sonnet` nos dois, decisão do Yuri em 30/11/2026);
   - `MAPA_ESFORCO`;
-  - `MAPA_MAX_REVISOES` (2);
+  - `MAPA_MAX_REVISOES` (0);
   - `MAPA_CACHE_DIAS` (30).
 
 ## Testar
