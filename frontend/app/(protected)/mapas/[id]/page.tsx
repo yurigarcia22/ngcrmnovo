@@ -172,12 +172,14 @@ export default function MapaPedidoPage() {
                 <ol className="mt-4 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
                     {ETAPAS.map((e, i) => {
                         const antes = i === 0 ? 0 : ETAPAS[i - 1].ate;
-                        const feito = pedido.status === 'pronto' || pct >= e.ate;
+                        // Ultima etapa: Mapa abaixo de 80 fica esperando a revisao, nao vai pro lead sozinho.
+                        const esperando = i === ETAPAS.length - 1 && pedido.status === 'pronto' && !noLead;
+                        const feito = !esperando && (pedido.status === 'pronto' || pct >= e.ate);
                         const ativo = !final && pct > antes && pct < e.ate;
                         return (
-                            <li key={e.nome} className={`flex items-center gap-2 text-sm ${feito ? 'text-slate-800' : ativo ? 'text-blue-700 font-semibold' : 'text-slate-400'}`}>
-                                {feito ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : ativo ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Circle className="w-4 h-4 shrink-0" />}
-                                <span>{e.nome}</span>
+                            <li key={e.nome} className={`flex items-center gap-2 text-sm ${esperando ? 'text-amber-800' : feito ? 'text-slate-800' : ativo ? 'text-blue-700 font-semibold' : 'text-slate-400'}`}>
+                                {esperando ? <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" /> : feito ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : ativo ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Circle className="w-4 h-4 shrink-0" />}
+                                <span>{esperando ? 'Guardar no lead: esperando sua revisão' : e.nome}</span>
                             </li>
                         );
                     })}
